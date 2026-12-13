@@ -37,6 +37,20 @@ def _icon_path() -> str | None:
     return None
 
 
+def _loaded_qt_module(short: str):
+    """返回进程内已加载的 Qt 绑定模块（PyQt6 优先，其次 PySide6），不主动导入任何绑定。
+
+    两个绑定在同一进程中共存导入会因符号冲突直接崩溃（例如 GTK 进程里先导
+    PyQt6.QtCore、后导 PySide6.QtCore），故只认 pywebview 已经选定并加载的那一个；
+    尚未加载时返回 None，由调用方决定是否触发 pywebview 的平台模块来完成选择。
+    """
+    for prefix in ("PyQt6", "PySide6"):
+        mod = sys.modules.get(f"{prefix}.{short}")
+        if mod is not None:
+            return mod
+    return None
+
+
 def _set_app_identity(gui: str | None) -> None:
     """让窗口管理器认出本应用：设置 Wayland app_id 与 X11 WM_CLASS。
 
@@ -49,14 +63,17 @@ def _set_app_identity(gui: str | None) -> None:
     实测 Qt 在构造 QApplication 时不会覆盖预设值（argv[0] 仅在未预设时才生效）。
     """
     if gui in (None, "qt"):
-        qga = None
-        try:
-            from PyQt6.QtGui import QGuiApplication as qga
-        except Exception:
+        # 只用 pywebview 已选定并加载的绑定设置身份（见 _loaded_qt_module）；
+        # 尚未加载时先导入 pywebview 的 qt 平台模块触发它自己的选择，再取已加载模块。
+        gui_mod = _loaded_qt_module("QtGui")
+        if gui_mod is None:
             try:
-                from PySide6.QtGui import QGuiApplication as qga
+                import webview.platforms.qt  # noqa: F401  触发绑定选择
+
+                gui_mod = _loaded_qt_module("QtGui")
             except Exception:
-                qga = None
+                gui_mod = None
+        qga = getattr(gui_mod, "QGuiApplication", None) if gui_mod is not None else None
         if qga is not None:
             try:
                 qga.setApplicationName(APP_ID)
@@ -94,17 +111,18 @@ def _patch_qt_mouse_selection() -> bool:
     if getattr(cls, "_seekie_mouse_patched", False):
         return True
 
-    try:
-        from PyQt6.QtCore import Qt
-
-        left_button = Qt.MouseButton.LeftButton
-    except Exception:
+    # 只用 pywebview 已选定并加载的绑定取枚举（此时上方平台模块已导入），
+    # 避免在本已加载另一绑定的进程里再导入 PyQt6/PySide6 导致共存崩溃。
+    left_button = 1
+    core = _loaded_qt_module("QtCore")
+    if core is not None:
         try:
-            from PySide6.QtCore import Qt
-
-            left_button = Qt.LeftButton
+            left_button = core.Qt.MouseButton.LeftButton
         except Exception:
-            left_button = 1
+            try:
+                left_button = core.Qt.LeftButton
+            except Exception:
+                left_button = 1
 
     def _is_left(btn) -> bool:
         try:
@@ -222,13 +240,14 @@ def _qt_devtools_controller_cls():
     """
     global _QT_DEVTOOLS_CONTROLLER_CLS
     if _QT_DEVTOOLS_CONTROLLER_CLS is None:
-        try:
-            from PyQt6.QtCore import QObject, pyqtSignal
-        except Exception:
-            from PySide6.QtCore import QObject, Signal as pyqtSignal
+        core = _loaded_qt_module("QtCore")
+        if core is None:
+            raise ImportError("QtCore 未加载（pywebview 尚未选择 Qt 后端）")
+        QObject = core.QObject
+        signal_cls = getattr(core, "pyqtSignal", None) or core.Signal
 
         class _QtDevToolsController(QObject):
-            toggle_requested = pyqtSignal()
+            toggle_requested = signal_cls()
 
             def __init__(self):
                 super().__init__()
@@ -246,7 +265,10 @@ class SeekieApi:
     """暴露给前端的 pywebview js_api（Ctrl+Shift+I / F12 打开开发者工具）。"""
 
     def __init__(self):
-        self.window = None
+        # 私有命名：pywebview 注入时遍历 js_api 的公开属性寻找可暴露函数，公开的
+        # window 会让它递归进原生窗口对象图（GTK 下刷 "Error while processing
+        # window.native.*" ），且深挖原生对象图有风险，故用 _window。
+        self._window = None
         self._dev_open = False
         self._qt_dev_view = None
         self._qt_dev_page = None
@@ -255,17 +277,27 @@ class SeekieApi:
 
     def toggle_devtools(self) -> dict:
         try:
-            if self._running_qt_app() is not None and self._looks_like_qt_native():
+            # 先只读判断原生窗口是否 Qt 形态；只有 Qt 形态才探运行中的
+            # QCoreApplication（GTK 进程不因此导入任何 Qt 绑定）。
+            qt_like = self._looks_like_qt_native()
+            app = self._running_qt_app() if qt_like else None
+            if qt_like and app is not None:
                 # Qt 后端：js_api 回调跑在 pywebview 桥接线程上，若直接在这里创建
                 # QWebEngineView/QWebEnginePage（父对象在 GUI 线程）会报 "Cannot
                 # create children for a parent that is in a different thread"，
                 # 随后 Chromium 在非 UI 线程被调用直接崩溃。改经 GUI 线程上的
                 # 控制器信号排队执行切换（见 ensure_qt_devtools_controller）。
-                ctrl = self.ensure_qt_devtools_controller(self._running_qt_app())
+                ctrl = self.ensure_qt_devtools_controller(app)
                 if ctrl is None:
                     return {"ok": False, "error": "DevTools 控制器初始化失败"}
                 ctrl.toggle_requested.emit()
                 return {"ok": True, "backend": "qt"}
+            if threading.current_thread() is not threading.main_thread():
+                # pywebview 的 GTK 桥接回调跑在工作线程上（实测 tid 与主线程不同）；
+                # GTK/WebKit 对象只能在主线程操作，直接在工作线程调 inspector.show()
+                # 会死锁并最终 abort。经 GLib.idle_add 排队到主循环线程执行。
+                if self._schedule_on_gtk_main(self._toggle_gtk_on_main_thread):
+                    return {"ok": True, "backend": "gtk"}
             backend = self._toggle()
             return {"ok": True, "backend": backend}
         except Exception as e:
@@ -273,24 +305,24 @@ class SeekieApi:
 
     @staticmethod
     def _running_qt_app():
-        """Qt 后端已在运行时返回 QCoreApplication 实例，否则 None（GTK/无 Qt 时）。
-        pywebview 默认可能选 PySide6，故两种绑定都探。"""
-        import importlib
+        """Qt 后端已在运行时返回 QCoreApplication 实例，否则 None。
 
-        for mod_name in ("PyQt6.QtCore", "PySide6.QtCore"):
-            try:
-                inst = importlib.import_module(mod_name).QCoreApplication.instance()
-                if inst is not None:
-                    return inst
-            except Exception:
-                continue
-        return None
+        只认进程内已加载的绑定（即 pywebview 选定的那个），不主动导入任何
+        绑定——在 GTK 进程里导入第二个 Qt 绑定会符号冲突直接崩溃进程。
+        """
+        core = _loaded_qt_module("QtCore")
+        if core is None:
+            return None
+        try:
+            return core.QCoreApplication.instance()
+        except Exception:
+            return None
 
     def _looks_like_qt_native(self) -> bool:
         """只读探测原生窗口树中是否存在 Qt WebView（带 page() 的对象），不创建任何对象。"""
-        if self.window is None:
+        if self._window is None:
             return False
-        native = getattr(self.window, "native", None)
+        native = getattr(self._window, "native", None)
         if native is None:
             return False
         try:
@@ -312,12 +344,8 @@ class SeekieApi:
             ctrl.on_toggle = self._toggle_qt_from_gui_thread
             ctrl.toggle_requested.connect(ctrl._dispatch)
             if app is not None:
-                try:
-                    from PyQt6.QtCore import QThread
-                except Exception:
-                    from PySide6.QtCore import QThread
-
-                if QThread.currentThread() is not app.thread():
+                core = _loaded_qt_module("QtCore")
+                if core is not None and core.QThread.currentThread() is not app.thread():
                     ctrl.moveToThread(app.thread())
             self._qt_controller = ctrl
             return ctrl
@@ -327,9 +355,9 @@ class SeekieApi:
     def _toggle_qt_from_gui_thread(self) -> None:
         """在 GUI 线程执行的 Qt DevTools 切换（经控制器信号排队至此）；异常只打印不外抛。"""
         try:
-            if self.window is None:
+            if self._window is None:
                 raise RuntimeError("窗口尚未创建")
-            native = getattr(self.window, "native", None)
+            native = getattr(self._window, "native", None)
             if native is None:
                 raise RuntimeError("无法获取原生窗口对象")
             qt_view = _bfs_find(native, lambda o: callable(getattr(o, "page", None)))
@@ -377,9 +405,12 @@ class SeekieApi:
 
     @staticmethod
     def _qt_clipboard():
-        from PyQt6.QtWidgets import QApplication
-
-        app = QApplication.instance()
+        # 只认已加载的绑定：GTK/PySide 后端下贸然导入 PyQt6.QtWidgets 可能
+        # 与已加载绑定共存冲突；未加载则视为无 Qt 剪贴板，回退 subprocess。
+        widgets = _loaded_qt_module("QtWidgets")
+        if widgets is None:
+            return None
+        app = widgets.QApplication.instance()
         if app is None:
             return None
         return app.clipboard()
@@ -407,6 +438,9 @@ class SeekieApi:
         return Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
 
     def _clipboard_write_gtk(self, text: str) -> bool:
+        return bool(self._call_on_gtk_main_thread(lambda: self._clipboard_write_gtk_do(text)))
+
+    def _clipboard_write_gtk_do(self, text: str) -> bool:
         clip = self._gtk_clipboard()
         if clip is None:
             return False
@@ -418,6 +452,9 @@ class SeekieApi:
         return True
 
     def _clipboard_read_gtk(self) -> str | None:
+        return self._call_on_gtk_main_thread(self._clipboard_read_gtk_do)
+
+    def _clipboard_read_gtk_do(self) -> str | None:
         clip = self._gtk_clipboard()
         if clip is None:
             return None
@@ -460,10 +497,65 @@ class SeekieApi:
                 continue
         return None
 
+    @staticmethod
+    def _schedule_on_gtk_main(fn) -> bool:
+        """把 fn 排队到 GTK 主循环线程执行（GLib.idle_add 跨线程安全）。失败返回 False。"""
+        try:
+            import gi
+
+            gi.require_version("GLib", "2.0")
+            from gi.repository import GLib
+
+            GLib.idle_add(fn)
+            return True
+        except Exception:
+            return False
+
+    def _toggle_gtk_on_main_thread(self) -> bool:
+        """在 GTK 主循环线程执行的切换（经 idle_add 排队至此）；异常只打印不外抛。"""
+        try:
+            self._toggle()
+        except Exception as e:
+            print(f"seekie-rewrite: 切换开发者工具失败：{e}", file=sys.stderr, flush=True)
+        return False  # GLib 回调返回 False 表示只执行一次
+
+    def _call_on_gtk_main_thread(self, fn):
+        """在 GTK 主线程同步执行 fn 并返回结果。
+
+        pywebview 桥接回调在工作线程运行，Gtk 对象只能在主线程操作，故工作线程
+        调用时经 idle_add 排队并等待完成（超时抛 TimeoutError 由上层回退）；
+        主线程调用（如单元测试）直接执行。
+        """
+        if threading.current_thread() is threading.main_thread():
+            return fn()
+        import gi
+
+        gi.require_version("GLib", "2.0")
+        from gi.repository import GLib
+
+        done = threading.Event()
+        holder: dict = {}
+
+        def run():
+            try:
+                holder["result"] = fn()
+            except Exception as e:  # 透传给等待线程再抛出
+                holder["error"] = e
+            finally:
+                done.set()
+            return False
+
+        GLib.idle_add(run)
+        if not done.wait(2.0):
+            raise TimeoutError("GTK 主线程无响应，操作超时")
+        if "error" in holder:
+            raise holder["error"]
+        return holder.get("result")
+
     def _toggle(self) -> str:
-        if self.window is None:
+        if self._window is None:
             raise RuntimeError("窗口尚未创建")
-        native = getattr(self.window, "native", None)
+        native = getattr(self._window, "native", None)
         if native is None:
             raise RuntimeError("无法获取原生窗口对象")
         qt_view = _bfs_find(native, lambda o: callable(getattr(o, "page", None)))
@@ -479,17 +571,27 @@ class SeekieApi:
     def _toggle_qt(self, view) -> str:
         main_page = view.page()
         if self._qt_dev_view is None:
-            try:
-                from PyQt6.QtWebEngineWidgets import QWebEngineView
-            except Exception:
-                from qtpy.QtWebEngineWidgets import QWebEngineView
-            try:
-                from PyQt6.QtWebEngineCore import QWebEnginePage
-            except Exception:
+            # 只用已加载的绑定（真实环境 pywebview 已加载；单元测试的假模块
+            # 也经 sys.modules 进入），避免在另一绑定进程里导入 PyQt6 崩溃。
+            widgets_mod = _loaded_qt_module("QtWebEngineWidgets")
+            if widgets_mod is None:
                 try:
-                    from PyQt6.QtWebEngineWidgets import QWebEnginePage
+                    import PyQt6.QtWebEngineWidgets as widgets_mod
                 except Exception:
-                    from qtpy.QtWebEngineWidgets import QWebEnginePage
+                    import qtpy.QtWebEngineWidgets as widgets_mod
+            QWebEngineView = widgets_mod.QWebEngineView
+            QWebEnginePage = getattr(widgets_mod, "QWebEnginePage", None)
+            if QWebEnginePage is None:
+                core_mod = _loaded_qt_module("QtWebEngineCore")
+                if core_mod is None:
+                    try:
+                        import PyQt6.QtWebEngineCore as core_mod
+                    except Exception:
+                        core_mod = None
+                if core_mod is not None:
+                    QWebEnginePage = getattr(core_mod, "QWebEnginePage", None)
+            if QWebEnginePage is None:
+                raise RuntimeError("无法导入 QWebEnginePage")
 
             profile = None
             try:
@@ -583,7 +685,7 @@ def main() -> None:
             server.server_close()
         return
 
-    import webview  # Linux 下优先 qt（PyQt6-WebEngine）后端
+    import webview  # GUI 后端走 pywebview 默认选择（Qt 优先，其次 GTK）
 
     win_cfg = cfg.get("window") or {}
     width = int(win_cfg.get("width") or 1440)
@@ -599,7 +701,7 @@ def main() -> None:
         background_color="#EDEAF4",
         js_api=api,
     )
-    api.window = window
+    api._window = window
 
     def _on_resized(*a) -> None:
         try:

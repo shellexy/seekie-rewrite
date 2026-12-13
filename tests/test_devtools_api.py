@@ -1,4 +1,5 @@
 import sys
+import threading
 import types
 import unittest
 from unittest import mock
@@ -60,7 +61,7 @@ class GtkDevToolsTest(unittest.TestCase):
     def test_toggle_nested_gtk_webview(self):
         wv = FakeGtkWebView()
         api = SeekieApi()
-        api.window = types.SimpleNamespace(native=FakeGtkWindow(FakeScrolled(wv)))
+        api._window = types.SimpleNamespace(native=FakeGtkWindow(FakeScrolled(wv)))
 
         r1 = api.toggle_devtools()
         self.assertEqual(r1, {"ok": True, "backend": "gtk"})
@@ -154,7 +155,7 @@ class QtDevToolsTest(unittest.TestCase):
         with mock.patch.dict(sys.modules, stubs):
             api = SeekieApi()
             browser = FakeQtBrowserView()
-            api.window = types.SimpleNamespace(native=browser)
+            api._window = types.SimpleNamespace(native=browser)
 
             r1 = api.toggle_devtools()
             self.assertEqual(r1, {"ok": True, "backend": "qt"})
@@ -176,7 +177,7 @@ class QtDevToolsQueuedTest(unittest.TestCase):
 
     def test_toggle_emits_controller_signal_without_sync_creation(self):
         api = SeekieApi()
-        api.window = types.SimpleNamespace(native=FakeQtBrowserView())
+        api._window = types.SimpleNamespace(native=FakeQtBrowserView())
         emitted = []
 
         class FakeSignal:
@@ -189,6 +190,43 @@ class QtDevToolsQueuedTest(unittest.TestCase):
         self.assertEqual(r, {"ok": True, "backend": "qt"})
         self.assertEqual(emitted, [1])
         self.assertIsNone(api._qt_dev_view)  # 未同步创建，等待 GUI 线程执行
+
+
+class GtkDevToolsThreadingTest(unittest.TestCase):
+    """GTK 桥接回调在工作线程：切换须经 idle_add 排队到主线程，
+    不得在工作线程直接操作 inspector（会死锁并 abort）。"""
+
+    def test_toggle_from_worker_thread_queues_to_main(self):
+        idle_callbacks = []
+
+        class FakeGLib:
+            @staticmethod
+            def idle_add(fn):
+                idle_callbacks.append(fn)
+                return 1
+
+        gi = types.ModuleType("gi")
+        gi.require_version = lambda *_a, **_k: None
+        repo = types.ModuleType("gi.repository")
+        repo.GLib = FakeGLib
+        gi.repository = repo
+        stubs = {"gi": gi, "gi.repository": repo}
+
+        wv = FakeGtkWebView()
+        api = SeekieApi()
+        api._window = types.SimpleNamespace(native=FakeGtkWindow(FakeScrolled(wv)))
+
+        result = []
+        with mock.patch.dict(sys.modules, stubs):
+            t = threading.Thread(target=lambda: result.append(api.toggle_devtools()))
+            t.start()
+            t.join(timeout=5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(result, [{"ok": True, "backend": "gtk"}])
+        self.assertEqual(wv.inspector.shown, 0)  # 工作线程未直接操作
+        self.assertEqual(len(idle_callbacks), 1)
+        self.assertFalse(idle_callbacks[0]())  # 模拟主循环执行一次后不再重复
+        self.assertEqual(wv.inspector.shown, 1)
 
 
 class NoWindowTest(unittest.TestCase):
