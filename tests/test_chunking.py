@@ -80,15 +80,28 @@ class ParseBlocksTest(unittest.TestCase):
         blocks = self.assert_invariants(text)
         rewrites = [b for b in blocks if b.is_rewrite]
         self.assertGreater(len(rewrites), 3)
+        for b in rewrites[:-1]:
+            self.assertGreaterEqual(b.estimated_tokens, 500)
 
-    def test_oversize_line_splits_at_sentence_boundaries(self):
+    def test_blocks_fill_close_to_512(self):
+        # 尽量切成接近 512 token 的块：长文本区域里除尾块外每块都应接近上限
         sentence = "这是一个用于测试切块边界的完整句子，内容长度适中。"
         text = (sentence * 120) + "\n"
         blocks = self.assert_invariants(text)
-        rewrites = [b.text for b in blocks if b.is_rewrite]
+        rewrites = [b for b in blocks if b.is_rewrite]
         self.assertGreater(len(rewrites), 2)
-        for chunk in rewrites[:-1]:
-            self.assertTrue(chunk.endswith("。"), chunk[-20:])
+        for b in rewrites[:-1]:
+            self.assertGreaterEqual(b.estimated_tokens, 490, b.text[:40])
+
+    def test_paragraphs_merge_across_blank_lines_to_fill(self):
+        # 空行不再把段落切成小块：多段累加填满，第一块应接近 512
+        para = "这是用于填充测试的段落内容，包含若干句子。" * 25
+        text = "\n\n".join([para, para, para]) + "\n"
+        blocks = self.assert_invariants(text)
+        rewrites = [b for b in blocks if b.is_rewrite]
+        self.assertGreaterEqual(len(rewrites), 2)
+        self.assertGreaterEqual(rewrites[0].estimated_tokens, 490)
+        self.assertIn("\n\n", rewrites[0].text)  # 段间空行保留在块内
 
     def test_decimal_point_not_split(self):
         text = "数值 3.14159 与 2.71828 是近似值。\n" * 30
