@@ -118,3 +118,7 @@ packaging/
   seekie-rewrite.png       # 桌面图标（与 doc/logo.png 相同）
 tests/
 ```
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。注：`seekie_rewrite/frontend/vendor/diff-match-patch.js` 为 Google 的 diff-match-patch 库（Apache-2.0），其自身许可证不变。
