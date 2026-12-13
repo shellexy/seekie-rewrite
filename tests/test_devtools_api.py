@@ -1,0 +1,187 @@
+import importlib.util
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_spec = importlib.util.spec_from_file_location(
+    "seekie_app", Path(__file__).resolve().parent.parent / "app.py"
+)
+seekie_app = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(seekie_app)
+SeekieApi = seekie_app.SeekieApi
+
+
+class FakeInspector:
+    def __init__(self):
+        self.shown = 0
+        self.closed = 0
+
+    def show(self):
+        self.shown += 1
+
+    def close(self):
+        self.closed += 1
+
+
+class FakeSettings:
+    def __init__(self):
+        self.extras = None
+
+    def set_enable_developer_extras(self, v):
+        self.extras = v
+
+
+class FakeGtkWebView:
+    def __init__(self):
+        self.inspector = FakeInspector()
+        self.settings = FakeSettings()
+
+    def get_inspector(self):
+        return self.inspector
+
+    def get_settings(self):
+        return self.settings
+
+
+class FakeScrolled:
+    def __init__(self, child):
+        self._child = child
+
+    def get_child(self):
+        return self._child
+
+
+class FakeGtkWindow:
+    def __init__(self, child):
+        self._child = child
+
+    def get_children(self):
+        return [self._child]
+
+
+class GtkDevToolsTest(unittest.TestCase):
+    def test_toggle_nested_gtk_webview(self):
+        wv = FakeGtkWebView()
+        api = SeekieApi()
+        api.window = types.SimpleNamespace(native=FakeGtkWindow(FakeScrolled(wv)))
+
+        r1 = api.toggle_devtools()
+        self.assertEqual(r1, {"ok": True, "backend": "gtk"})
+        self.assertEqual(wv.inspector.shown, 1)
+        self.assertTrue(wv.settings.extras)
+
+        r2 = api.toggle_devtools()
+        self.assertTrue(r2["ok"])
+        self.assertEqual(wv.inspector.closed, 1)
+
+
+class FakeQtDevPage:
+    instances = []
+
+    def __init__(self, *args):
+        self.args = args
+        FakeQtDevPage.instances.append(self)
+
+
+class FakeQtDevView:
+    instances = []
+
+    def __init__(self):
+        self._visible = False
+        self.page_obj = None
+        FakeQtDevView.instances.append(self)
+
+    def setPage(self, page):
+        self.page_obj = page
+
+    def resize(self, w, h):
+        self.size = (w, h)
+
+    def setWindowTitle(self, t):
+        self.title = t
+
+    def isVisible(self):
+        return self._visible
+
+    def show(self):
+        self._visible = True
+
+    def hide(self):
+        self._visible = False
+
+    def raise_(self):
+        pass
+
+
+class FakeQtMainPage:
+    def __init__(self):
+        self.devtools_page = None
+
+    def profile(self):
+        return "fake-profile"
+
+    def setDevToolsPage(self, page):
+        self.devtools_page = page
+
+
+class FakeQtMainView:
+    def __init__(self):
+        self._page = FakeQtMainPage()
+
+    def page(self):
+        return self._page
+
+    def children(self):
+        return []
+
+
+class FakeQtBrowserView:
+    """pywebview qt 的 native 是 QMainWindow，其 .webview 是 QWebEngineView。"""
+
+    def __init__(self):
+        self.webview = FakeQtMainView()
+
+
+class QtDevToolsTest(unittest.TestCase):
+    def test_toggle_qt_creates_one_devtools_view(self):
+        FakeQtDevPage.instances.clear()
+        FakeQtDevView.instances.clear()
+        widgets = types.ModuleType("PyQt6.QtWebEngineWidgets")
+        widgets.QWebEngineView = FakeQtDevView
+        core = types.ModuleType("PyQt6.QtWebEngineCore")
+        core.QWebEnginePage = FakeQtDevPage
+        stubs = {
+            "PyQt6.QtWebEngineWidgets": widgets,
+            "PyQt6.QtWebEngineCore": core,
+        }
+        with mock.patch.dict(sys.modules, stubs):
+            api = SeekieApi()
+            browser = FakeQtBrowserView()
+            api.window = types.SimpleNamespace(native=browser)
+
+            r1 = api.toggle_devtools()
+            self.assertEqual(r1, {"ok": True, "backend": "qt"})
+            self.assertEqual(len(FakeQtDevView.instances), 1)
+            dev_view = FakeQtDevView.instances[0]
+            self.assertTrue(dev_view.isVisible())
+            self.assertIsInstance(dev_view.page_obj, FakeQtDevPage)
+            self.assertIs(browser.webview.page().devtools_page, dev_view.page_obj)
+
+            r2 = api.toggle_devtools()
+            self.assertTrue(r2["ok"])
+            self.assertFalse(dev_view.isVisible())
+            self.assertEqual(len(FakeQtDevView.instances), 1)  # 复用同一窗口
+
+
+class NoWindowTest(unittest.TestCase):
+    def test_no_window_returns_error_not_raise(self):
+        api = SeekieApi()
+        r = api.toggle_devtools()
+        self.assertFalse(r["ok"])
+        self.assertIn("尚未创建", r["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

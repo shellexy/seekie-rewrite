@@ -229,17 +229,20 @@ select, input, textarea { font-family: inherit; }
 }
 .expand-btn:hover { background: var(--accent-soft); color: var(--accent-text); }
 
+/* 默认展开：高度随内容自适应（不设上限，由卡片流整体滚动）；
+   点击「收起」后回到 320px 限高并在栏内滚动。 */
 .pane-body, .diff-body {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 13.5px;
   line-height: 1.75;
-  max-height: 320px;
-  overflow-y: auto;
   min-height: 20px;
 }
-.turn-card.expanded-all .pane-body,
-.turn-card.expanded-all .diff-body { max-height: 78vh; }
+.turn-card.collapsed .pane-body,
+.turn-card.collapsed .diff-body {
+  max-height: 320px;
+  overflow-y: auto;
+}
 
 .stream-cursor::after {
   content: "▍";
@@ -320,8 +323,8 @@ select, input, textarea { font-family: inherit; }
 }
 #inputBox {
   width: 100%;
-  height: 94px;
-  resize: vertical;
+  min-height: 94px;
+  resize: none; /* 高度由 JS 按内容自适应（见 autoGrowInput），上限 38vh 后内部滚动 */
   max-height: 38vh;
   border: none;
   outline: none;
@@ -494,6 +497,7 @@ select, input, textarea { font-family: inherit; }
 .preset-editor { border-top: 1px solid var(--border); margin-top: 22px; padding-top: 16px; }
 .preset-editor-head { display: flex; align-items: center; justify-content: space-between; }
 .preset-editor-head h2 { font-size: 15px; margin: 0 0 12px; }
+.preset-editor-head .hint { color: var(--faint); font-weight: 400; font-size: 12px; }
 .preset-row {
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -509,6 +513,34 @@ select, input, textarea { font-family: inherit; }
 }
 .preset-del { border: none; background: transparent; color: var(--faint); font-size: 12.5px; padding: 4px; }
 .preset-del:hover { color: var(--danger); }
+
+/* ---------- 右键菜单 ---------- */
+.ctx-menu {
+  position: fixed;
+  z-index: 300;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(60, 48, 120, 0.2);
+  padding: 4px;
+  min-width: 150px;
+  user-select: none;
+}
+.ctx-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  padding: 7px 11px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.ctx-menu button:hover:not(:disabled) { background: var(--accent-soft); }
+.ctx-menu button:disabled { color: var(--faint); cursor: default; }
+.ctx-menu .ctx-sep { height: 1px; background: var(--border); margin: 4px 8px; }
 
 /* ---------- 浮层 / toast ---------- */
 .modal-mask {

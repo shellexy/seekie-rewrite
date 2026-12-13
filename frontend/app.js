@@ -109,6 +109,116 @@ function el(tag, cls, text) {
   return e;
 }
 
+async function copyText(text, successMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = el("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  if (successMsg) toast(successMsg);
+}
+
+/* ---------------- 通用右键菜单 ---------------- */
+
+let ctxMenuEl = null;
+
+function closeContextMenu() {
+  if (ctxMenuEl) {
+    ctxMenuEl.remove();
+    ctxMenuEl = null;
+  }
+}
+
+// items: [{label, disabled?, onClick} | "separator"]
+function showContextMenu(x, y, items) {
+  closeContextMenu();
+  const menu = el("div", "ctx-menu");
+  for (const item of items) {
+    if (item === "separator") {
+      menu.appendChild(el("div", "ctx-sep"));
+      continue;
+    }
+    const b = el("button", "", item.label);
+    b.type = "button";
+    b.disabled = !!item.disabled;
+    b.addEventListener("click", () => {
+      closeContextMenu();
+      if (item.onClick) item.onClick();
+    });
+    menu.appendChild(b);
+  }
+  document.body.appendChild(menu);
+  ctxMenuEl = menu;
+  // 夹紧到视口内，避免菜单溢出右/下边缘
+  const r = menu.getBoundingClientRect();
+  const left = Math.max(4, Math.min(x, window.innerWidth - r.width - 4));
+  const top = Math.max(4, Math.min(y, window.innerHeight - r.height - 4));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+document.addEventListener("click", (e) => {
+  // 右键释放也会产生 click（button=2），必须忽略，否则右键菜单刚显示就被关掉
+  if (e.button !== 0) return;
+  if (ctxMenuEl && !ctxMenuEl.contains(e.target)) closeContextMenu();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeContextMenu();
+});
+window.addEventListener("resize", closeContextMenu);
+
+// 卡片栏内右键菜单：复制选中 / 复制整栏 / 全选整栏
+function attachPaneContextMenu(body, getAllText, copyAllLabel) {
+  body.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const sel = window.getSelection();
+    let selected = "";
+    if (sel && sel.rangeCount && sel.anchorNode && body.contains(sel.anchorNode)) {
+      selected = sel.toString();
+    }
+    showContextMenu(e.clientX, e.clientY, [
+      {
+        label: copyAllLabel,
+        disabled: !getAllText(),
+        onClick: () => copyText(getAllText(), `已复制${copyAllLabel.replace("复制", "")}`),
+      },
+      {
+        label: "复制选中文本",
+        disabled: !selected,
+        onClick: () => copyText(selected, "已复制选中文本"),
+      },
+      "separator",
+      {
+        label: "全选该栏",
+        onClick: () => {
+          const s = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(body);
+          s.removeAllRanges();
+          s.addRange(range);
+        },
+      },
+    ]);
+  });
+}
+
+/* 输入框高度自适应：按 scrollHeight 撑高，超过上限（CSS max-height 38vh）后内部滚动 */
+function autoGrowInput() {
+  const ta = els.inputBox;
+  if (!ta) return;
+  ta.style.height = "auto";
+  const minH = 94;
+  const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.38));
+  ta.style.height = `${Math.min(Math.max(ta.scrollHeight, minH), maxH)}px`;
+}
+
 /* ---------------- 配置与参数控件 ---------------- */
 
 function modelValue(providerId, model) {
@@ -389,7 +499,7 @@ function makePane(title, bodyText) {
   const pane = el("div", "pane");
   const head = el("div", "pane-head");
   head.appendChild(el("span", "pane-title", title));
-  const expandBtn = el("button", "expand-btn", "展开");
+  const expandBtn = el("button", "expand-btn", "收起"); // 默认展开：高度随内容自适应
   expandBtn.type = "button";
   head.appendChild(expandBtn);
   const body = el("div", "pane-body");
@@ -400,9 +510,14 @@ function makePane(title, bodyText) {
 
 function wireExpand(card, btn) {
   btn.addEventListener("click", () => {
-    const on = card.classList.toggle("expanded-all");
-    card.querySelectorAll(".expand-btn").forEach((b) => { b.textContent = on ? "收起" : "展开"; });
+    const collapsed = card.classList.toggle("collapsed");
+    card.querySelectorAll(".expand-btn").forEach((b) => { b.textContent = collapsed ? "展开" : "收起"; });
   });
+}
+
+function syncExpandLabels(card) {
+  const collapsed = card.classList.contains("collapsed");
+  card.querySelectorAll(".expand-btn").forEach((b) => { b.textContent = collapsed ? "展开" : "收起"; });
 }
 
 function renderTurns() {
@@ -431,6 +546,8 @@ function renderTurnCard(turn) {
   const right = makePane("重写结果", turn.output);
   wireExpand(card, left.expandBtn);
   wireExpand(card, right.expandBtn);
+  attachPaneContextMenu(left.body, () => turn.raw_input, "复制原文");
+  attachPaneContextMenu(right.body, () => turn.output, "复制结果");
   const content = el("div", "turn-content", null);
   content.append(left.pane, right.pane);
 
@@ -467,14 +584,16 @@ function renderTurnCard(turn) {
     diffColumns.classList.toggle("single", diffMode === "inline");
     if (diffMode === "split") {
       diffColumns.append(
-        makeDiffPane("原文", diffData.segments, true, false).pane,
-        makeDiffPane("重写后文字", diffData.segments, false, true).pane,
+        makeDiffPane("原文", diffData.segments, true, false, () => turn.raw_input, "复制原文").pane,
+        makeDiffPane("重写后文字", diffData.segments, false, true, () => turn.output, "复制结果").pane,
       );
     } else {
-      diffColumns.appendChild(makeDiffPane("对比", diffData.segments, true, true).pane);
+      const p = makeDiffPane("对比", diffData.segments, true, true);
+      attachPaneContextMenu(p.body, () => p.body.innerText, "复制可见文本");
+      diffColumns.appendChild(p.pane);
     }
     diffColumns.querySelectorAll(".expand-btn").forEach((b) => wireExpand(card, b));
-    card.querySelectorAll(".expand-btn").forEach((b) => { b.textContent = card.classList.contains("expanded-all") ? "收起" : "展开"; });
+    syncExpandLabels(card);
   }
 
   async function toggleDiff() {
@@ -512,24 +631,13 @@ function renderTurnCard(turn) {
   const actions = el("div", "turn-actions");
   const diffBtn = actionButton("对比差异", toggleDiff);
   actions.append(
-    actionButton("⧉ 复制结果", async () => {
-      try {
-        await navigator.clipboard.writeText(turn.output);
-        toast("已复制重写结果");
-      } catch {
-        const ta = el("textarea");
-        ta.value = turn.output;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-        toast("已复制重写结果");
-      }
-    }),
+    actionButton("⧉ 复制原文", () => copyText(turn.raw_input, "已复制原文")),
+    actionButton("⧉ 复制结果", () => copyText(turn.output, "已复制重写结果")),
     actionButton("↻ 重新生成", () => regenerateTurn(turn)),
     diffBtn,
     actionButton("✦ 继续润色", () => {
       els.inputBox.value = turn.output;
+      autoGrowInput();
       els.inputBox.focus();
       els.composer.scrollIntoView({ behavior: "smooth", block: "end" });
       toast("已将重写结果填入输入框，可继续润色");
@@ -548,11 +656,11 @@ function renderTurnCard(turn) {
   return card;
 }
 
-function makeDiffPane(title, segments, showDel, showIns) {
+function makeDiffPane(title, segments, showDel, showIns, getAllText = null, copyAllLabel = null) {
   const pane = el("div", "pane");
   const head = el("div", "pane-head");
   head.appendChild(el("span", "pane-title", title));
-  const expandBtn = el("button", "expand-btn", "展开");
+  const expandBtn = el("button", "expand-btn", "收起");
   expandBtn.type = "button";
   head.appendChild(expandBtn);
   const body = el("div", "diff-body");
@@ -569,6 +677,7 @@ function makeDiffPane(title, segments, showDel, showIns) {
   }
   body.appendChild(frag);
   pane.append(head, body);
+  if (copyAllLabel && getAllText) attachPaneContextMenu(body, getAllText, copyAllLabel);
   return { pane, body };
 }
 
@@ -782,7 +891,7 @@ async function startRewrite(opts = {}) {
   await loadTurns().catch(() => {});
   syncHeader();
   els.cardFlow.scrollTop = els.cardFlow.scrollHeight;
-  if (fromComposer) els.inputBox.value = "";
+  if (fromComposer) { els.inputBox.value = ""; autoGrowInput(); }
   els.inputBox.focus();
 }
 
@@ -801,6 +910,8 @@ function renderStreamingCard(rawText, model, temp, topP, presetName) {
   right.body.appendChild(outNode);
   wireExpand(card, left.expandBtn);
   wireExpand(card, right.expandBtn);
+  attachPaneContextMenu(left.body, () => rawText, "复制原文");
+  attachPaneContextMenu(right.body, () => outNode.data, "复制结果");
   const content = el("div", "turn-content");
   content.append(left.pane, right.pane);
   card.append(meta, content);
@@ -1004,6 +1115,83 @@ els.inputBox.addEventListener("keydown", (e) => {
   }
 });
 
+// 输入框高度自适应内容（上限见 CSS max-height 38vh）
+els.inputBox.addEventListener("input", autoGrowInput);
+window.addEventListener("resize", autoGrowInput);
+document.addEventListener("scroll", closeContextMenu, true);
+
+// 输入框右键菜单：剪切 / 复制 / 粘贴 / 全选 / 清空
+els.inputBox.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  const ta = els.inputBox;
+  const editable = !ta.disabled;
+  const hasSel = ta.selectionStart != null && ta.selectionStart !== ta.selectionEnd;
+  const selectedText = hasSel ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : "";
+  showContextMenu(e.clientX, e.clientY, [
+    {
+      label: "剪切",
+      disabled: !editable || !hasSel,
+      onClick: () => {
+        copyText(selectedText);
+        ta.setRangeText("", ta.selectionStart, ta.selectionEnd, "end");
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+    },
+    {
+      label: "复制",
+      disabled: !hasSel,
+      onClick: () => copyText(selectedText, "已复制"),
+    },
+    {
+      label: "粘贴",
+      disabled: !editable,
+      onClick: async () => {
+        ta.focus();
+        let text = null;
+        try {
+          text = await navigator.clipboard.readText();
+        } catch { /* 回退到 execCommand 或提示手动粘贴 */ }
+        if (text) {
+          ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, "end");
+          ta.dispatchEvent(new Event("input", { bubbles: true }));
+        } else if (!document.execCommand("paste")) {
+          toast("无法读取系统剪贴板，请按 Ctrl+V 粘贴。");
+        }
+      },
+    },
+    "separator",
+    {
+      label: "全选",
+      disabled: !ta.value,
+      onClick: () => { ta.focus(); ta.select(); },
+    },
+    {
+      label: "清空输入",
+      disabled: !editable || !ta.value,
+      onClick: () => {
+        ta.value = "";
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+        ta.focus();
+      },
+    },
+  ]);
+});
+
+// Ctrl+Shift+I（及 F12）打开/关闭开发者工具：仅在桌面窗口（pywebview 桥接存在）时拦截，
+// 普通浏览器中不拦截，保持浏览器原生行为。
+document.addEventListener("keydown", (e) => {
+  const isI = e.key && e.key.toLowerCase() === "i";
+  if (!((e.ctrlKey && e.shiftKey && isI) || e.key === "F12")) return;
+  const apiObj = window.pywebview && window.pywebview.api;
+  if (!apiObj || typeof apiObj.toggle_devtools !== "function") return;
+  e.preventDefault();
+  Promise.resolve(apiObj.toggle_devtools())
+    .then((r) => {
+      if (r && r.ok === false) toast(`开发者工具操作失败：${r.error || "未知错误"}`);
+    })
+    .catch((err) => toast(`开发者工具操作失败：${err && err.message ? err.message : err}`));
+});
+
 els.modelSelect.addEventListener("change", () => {
   const sel = parseModelValue(els.modelSelect.value);
   if (!sel) return;
@@ -1098,5 +1286,6 @@ els.addPresetBtn.addEventListener("click", async () => {
   } catch (e) {
     toast(`加载会话失败：${e.message}`);
   }
+  autoGrowInput();
   els.inputBox.focus();
 })();

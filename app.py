@@ -59,6 +59,153 @@ def _pick_gui() -> str | None:
         return None  # 交给 pywebview 默认选择
 
 
+def _bfs_find(root, predicate, max_depth: int = 6):
+    """在原生控件树里 BFS 找满足 predicate 的对象（兼容 Qt children() 与 GTK get_children()/get_child()）。"""
+    seen: set[int] = set()
+    queue: list[tuple[object, int]] = [(root, 0)]
+    while queue:
+        obj, depth = queue.pop(0)
+        if obj is None or id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        try:
+            if predicate(obj):
+                return obj
+        except Exception:
+            pass
+        if depth >= max_depth:
+            continue
+        children: list = []
+        webview_child = getattr(obj, "webview", None)
+        if webview_child is not None:
+            children.append(webview_child)
+        for meth in ("children", "get_children"):
+            m = getattr(obj, meth, None)
+            if callable(m):
+                try:
+                    children.extend(list(m() or []))
+                except Exception:
+                    pass
+        m = getattr(obj, "get_child", None)
+        if callable(m):
+            try:
+                child = m()
+                if child is not None:
+                    children.append(child)
+            except Exception:
+                pass
+        queue.extend((c, depth + 1) for c in children)
+    return None
+
+
+class SeekieApi:
+    """暴露给前端的 pywebview js_api（Ctrl+Shift+I / F12 打开开发者工具）。"""
+
+    def __init__(self):
+        self.window = None
+        self._dev_open = False
+        self._qt_dev_view = None
+        self._qt_dev_page = None
+        self._qt_main_page = None
+
+    def toggle_devtools(self) -> dict:
+        try:
+            backend = self._toggle()
+            return {"ok": True, "backend": backend}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def _toggle(self) -> str:
+        if self.window is None:
+            raise RuntimeError("窗口尚未创建")
+        native = getattr(self.window, "native", None)
+        if native is None:
+            raise RuntimeError("无法获取原生窗口对象")
+        qt_view = _bfs_find(native, lambda o: callable(getattr(o, "page", None)))
+        if qt_view is not None:
+            return self._toggle_qt(qt_view)
+        gtk_view = _bfs_find(native, lambda o: callable(getattr(o, "get_inspector", None)))
+        if gtk_view is not None:
+            return self._toggle_gtk(gtk_view)
+        raise RuntimeError("当前 GUI 后端不支持开发者工具")
+
+    def _toggle_qt(self, view) -> str:
+        main_page = view.page()
+        if self._qt_dev_view is None:
+            try:
+                from PyQt6.QtWebEngineWidgets import QWebEngineView
+            except Exception:
+                from qtpy.QtWebEngineWidgets import QWebEngineView
+            try:
+                from PyQt6.QtWebEngineCore import QWebEnginePage
+            except Exception:
+                try:
+                    from PyQt6.QtWebEngineWidgets import QWebEnginePage
+                except Exception:
+                    from qtpy.QtWebEngineWidgets import QWebEnginePage
+
+            profile = None
+            try:
+                profile = main_page.profile()
+            except Exception:
+                profile = None
+            dev_page = None
+            last_err: Exception | None = None
+            for args in ((profile, view), (view,), (profile,), ()):
+                if any(a is None for a in args):
+                    continue
+                try:
+                    dev_page = QWebEnginePage(*args)
+                    break
+                except Exception as e:  # 尝试下一种构造方式
+                    last_err = e
+            if dev_page is None:
+                raise RuntimeError(f"创建开发者工具页面失败：{last_err}")
+            main_page.setDevToolsPage(dev_page)
+            dev_view = QWebEngineView()
+            dev_view.setPage(dev_page)
+            try:
+                dev_view.resize(1100, 750)
+                dev_view.setWindowTitle("seekie-rewrite 开发者工具")
+            except Exception:
+                pass
+            self._qt_dev_view = dev_view
+            self._qt_dev_page = dev_page
+            self._qt_main_page = main_page
+
+        if self._qt_dev_view.isVisible():
+            self._qt_dev_view.hide()
+            self._dev_open = False
+        else:
+            self._qt_dev_view.show()
+            try:
+                self._qt_dev_view.raise_()
+            except Exception:
+                pass
+            self._dev_open = True
+        return "qt"
+
+    def _toggle_gtk(self, webview) -> str:
+        get_settings = getattr(webview, "get_settings", None)
+        if callable(get_settings):
+            settings = get_settings()
+            try:
+                settings.set_enable_developer_extras(True)
+            except Exception:
+                try:
+                    settings.enable_developer_extras = True
+                except Exception:
+                    pass
+        inspector = webview.get_inspector()
+        if self._dev_open:
+            inspector.close()
+            self._dev_open = False
+        else:
+            inspector.show()
+            self._dev_open = True
+        return "gtk"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="seekie-rewrite", description="桌面端文本润色与智能重写工具")
     parser.add_argument("--server-only", action="store_true", help="仅启动本地 HTTP 服务，不打开窗口")
@@ -95,6 +242,7 @@ def main() -> None:
     width = int(win_cfg.get("width") or 1440)
     height = int(win_cfg.get("height") or 860)
 
+    api = SeekieApi()
     window = webview.create_window(
         title=WINDOW_TITLE,
         url=base_url,
@@ -102,7 +250,9 @@ def main() -> None:
         height=height,
         min_size=(980, 640),
         background_color="#EDEAF4",
+        js_api=api,
     )
+    api.window = window
 
     def _on_resized(*a) -> None:
         try:
