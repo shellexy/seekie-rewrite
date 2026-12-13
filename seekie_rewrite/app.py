@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""seekie-rewrite 桌面入口：本地 HTTP+SSE 服务 + pywebview 窗口（Linux 优先 qt 后端）。
+"""seekie-rewrite 桌面入口：本地 HTTP+SSE 服务 + pywebview 窗口（GUI 后端走 pywebview 默认选择：Qt(PyQt6/PySide6) 优先，其次 GTK）。
 
 用法：
     python3 app.py                  # 打开桌面窗口
@@ -49,14 +49,21 @@ def _set_app_identity(gui: str | None) -> None:
     实测 Qt 在构造 QApplication 时不会覆盖预设值（argv[0] 仅在未预设时才生效）。
     """
     if gui in (None, "qt"):
+        qga = None
         try:
-            from PyQt6.QtGui import QGuiApplication
-
-            QGuiApplication.setApplicationName(APP_ID)
-            QGuiApplication.setApplicationDisplayName(APP_ID)
-            QGuiApplication.setDesktopFileName(APP_ID)
+            from PyQt6.QtGui import QGuiApplication as qga
         except Exception:
-            pass
+            try:
+                from PySide6.QtGui import QGuiApplication as qga
+            except Exception:
+                qga = None
+        if qga is not None:
+            try:
+                qga.setApplicationName(APP_ID)
+                qga.setApplicationDisplayName(APP_ID)
+                qga.setDesktopFileName(APP_ID)
+            except Exception:
+                pass
     if gui in (None, "gtk"):
         try:
             import gi
@@ -69,43 +76,6 @@ def _set_app_identity(gui: str | None) -> None:
         except Exception:
             pass
 
-
-def _pick_gui() -> str | None:
-    """Linux 下优先 qt (PyQt6-WebEngine) 后端。
-
-    Qt 平台插件初始化失败时进程会直接 abort（Python 的 try/except 兜不住），
-    因此先在子进程里探测 QApplication 能否创建，失败再回退到 gtk 后端；
-    也可用环境变量 SEEKIE_GUI 强制指定（如 qt / gtk）。
-    """
-    forced = os.environ.get("SEEKIE_GUI")
-    if forced:
-        return forced
-    if not sys.platform.startswith("linux"):
-        return "qt"
-    probe = (
-        "from PyQt6.QtWidgets import QApplication\n"
-        "app = QApplication([])\n"
-        "print('QT_OK', flush=True)\n"
-    )
-    try:
-        r = subprocess.run(
-            [sys.executable, "-c", probe],
-            timeout=20,
-            capture_output=True,
-            text=True,
-        )
-        if r.returncode == 0 and "QT_OK" in r.stdout:
-            return "qt"
-    except Exception:
-        pass
-    try:
-        import gi
-
-        gi.require_version("Gtk", "3.0")
-        gi.require_version("WebKit2", "4.1")
-        return "gtk"
-    except Exception:
-        return None  # 交给 pywebview 默认选择
 
 
 def _patch_qt_mouse_selection() -> bool:
@@ -130,7 +100,7 @@ def _patch_qt_mouse_selection() -> bool:
         left_button = Qt.MouseButton.LeftButton
     except Exception:
         try:
-            from PyQt6.QtCore import Qt
+            from PySide6.QtCore import Qt
 
             left_button = Qt.LeftButton
         except Exception:
@@ -252,7 +222,10 @@ def _qt_devtools_controller_cls():
     """
     global _QT_DEVTOOLS_CONTROLLER_CLS
     if _QT_DEVTOOLS_CONTROLLER_CLS is None:
-        from PyQt6.QtCore import QObject, pyqtSignal
+        try:
+            from PyQt6.QtCore import QObject, pyqtSignal
+        except Exception:
+            from PySide6.QtCore import QObject, Signal as pyqtSignal
 
         class _QtDevToolsController(QObject):
             toggle_requested = pyqtSignal()
@@ -300,13 +273,18 @@ class SeekieApi:
 
     @staticmethod
     def _running_qt_app():
-        """Qt 后端已在运行时返回 QCoreApplication 实例，否则 None（GTK/无 Qt 时）。"""
-        try:
-            from PyQt6.QtCore import QCoreApplication
+        """Qt 后端已在运行时返回 QCoreApplication 实例，否则 None（GTK/无 Qt 时）。
+        pywebview 默认可能选 PySide6，故两种绑定都探。"""
+        import importlib
 
-            return QCoreApplication.instance()
-        except Exception:
-            return None
+        for mod_name in ("PyQt6.QtCore", "PySide6.QtCore"):
+            try:
+                inst = importlib.import_module(mod_name).QCoreApplication.instance()
+                if inst is not None:
+                    return inst
+            except Exception:
+                continue
+        return None
 
     def _looks_like_qt_native(self) -> bool:
         """只读探测原生窗口树中是否存在 Qt WebView（带 page() 的对象），不创建任何对象。"""
@@ -334,7 +312,10 @@ class SeekieApi:
             ctrl.on_toggle = self._toggle_qt_from_gui_thread
             ctrl.toggle_requested.connect(ctrl._dispatch)
             if app is not None:
-                from PyQt6.QtCore import QThread
+                try:
+                    from PyQt6.QtCore import QThread
+                except Exception:
+                    from PySide6.QtCore import QThread
 
                 if QThread.currentThread() is not app.thread():
                     ctrl.moveToThread(app.thread())
@@ -638,22 +619,19 @@ def main() -> None:
     except Exception:
         pass
 
-    gui = _pick_gui()
-    if gui in (None, "qt"):
-        _patch_qt_mouse_selection()  # 恢复左键拖选文字（见函数注释）
-    _set_app_identity(gui)  # 窗口身份（app_id / WM_CLASS）与 .desktop 对齐，任务栏图标可区分
-    if gui in (None, "qt"):
-        # 在主线程（即未来的 GUI 线程）预创建 DevTools 控制器，使桥接线程的
-        # toggle_devtools 只需发信号即可排队到 GUI 线程执行（见 SeekieApi.toggle_devtools）
-        api.ensure_qt_devtools_controller()
-    print(f"seekie-rewrite 使用 GUI 后端：{gui or '（pywebview 默认）'}", flush=True)
+    _patch_qt_mouse_selection()  # 恢复左键拖选文字（见函数注释）；无 Qt 后端时内部直接返回
+    _set_app_identity(None)  # 窗口身份（app_id / WM_CLASS）与 .desktop 对齐，任务栏图标可区分
+    # 在主线程（即未来的 GUI 线程）预创建 DevTools 控制器，使桥接线程的
+    # toggle_devtools 只需发信号即可排队到 GUI 线程执行（见 SeekieApi.toggle_devtools）；
+    # 无 Qt 后端时 ensure 内部返回 None，无副作用。GUI 后端本身交给 pywebview
+    # 默认选择（Qt(PyQt6/PySide6) 优先、其次 GTK），不再自行探测。
+    api.ensure_qt_devtools_controller()
+    print("seekie-rewrite 使用 pywebview 默认 GUI 后端（Qt 优先，其次 GTK）", flush=True)
     icon = _icon_path()  # doc/logo.png（包内 assets/logo.png），用作窗口/任务栏图标
-    attempts = []
-    if gui:
-        attempts.append({"gui": gui, "debug": args.debug, "icon": icon})
-        attempts.append({"gui": gui, "debug": args.debug})
-    attempts.append({"debug": args.debug, "icon": icon})
-    attempts.append({"debug": args.debug})
+    attempts = [
+        {"debug": args.debug, "icon": icon},
+        {"debug": args.debug},  # 个别 pywebview 版本 start() 无 icon 参数时回退（见下方 TypeError 处理）
+    ]
     seen = set()
     try:
         for kw in attempts:

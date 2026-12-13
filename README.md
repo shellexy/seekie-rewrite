@@ -4,7 +4,7 @@
 
 ## 技术栈
 
-- **桌面容器**：Python + `pywebview`（Linux 下优先 `qt` / PyQt6-WebEngine 后端）
+- **桌面容器**：Python + `pywebview`（GUI 后端走 pywebview 默认选择：Qt（PyQt6/PySide6-WebEngine）优先，其次 GTK）
 - **后端服务**：Python 标准库本地 HTTP + SSE 服务（同源供前端调用，避免 CORS；负责 OpenAI 协议转发、切块调度与本地文件读写），仅依赖标准库
 - **前端界面**：HTML + CSS + 原生 JS（无构建单文件逻辑，柔和浅紫白卡片风）
 - **数据存储**：JSONL 语料日志 + SQLite（会话/UI 元数据）
