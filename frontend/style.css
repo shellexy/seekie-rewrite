@@ -185,6 +185,9 @@ select, input, textarea { font-family: inherit; }
 .stream-status { color: var(--accent-text); font-size: 12.5px; margin-left: auto; }
 
 .card-flow { flex: 1; overflow-y: auto; min-height: 0; padding: 2px 2px 8px; display: flex; flex-direction: column; gap: 14px; }
+.cards-stack { display: flex; flex-direction: column; gap: 14px; }
+.cards-stack:empty { display: none; }
+.empty-state[hidden] { display: none !important; }
 
 .empty-state {
   margin: auto;
@@ -216,6 +219,8 @@ select, input, textarea { font-family: inherit; }
   border-radius: 9px;
   padding: 9px 11px;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 .pane-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .pane-title { font-weight: 700; font-size: 13px; }
@@ -237,6 +242,7 @@ select, input, textarea { font-family: inherit; }
   font-size: 13.5px;
   line-height: 1.75;
   min-height: 20px;
+  flex: 1; /* 栏体填满整栏（与邻栏等高），文字下方空白区也归栏体 */
 }
 .turn-card.collapsed .pane-body,
 .turn-card.collapsed .diff-body {

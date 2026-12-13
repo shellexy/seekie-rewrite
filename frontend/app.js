@@ -13,6 +13,9 @@ const els = {
   presetChip: $("presetChip"),
   streamStatus: $("streamStatus"),
   cardFlow: $("cardFlow"),
+  completedCards: $("completedCards"),
+  streamingCards: $("streamingCards"),
+  emptyState: $("emptyState"),
   composer: $("composer"),
   inputBox: $("inputBox"),
   modelSelect: $("modelSelect"),
@@ -44,10 +47,9 @@ let config = null;
 let sessions = [];
 let currentSessionId = null;
 let currentTurns = [];
-let generating = false;
-let stopRequested = false;
-let abortCtrl = null;
-let currentJobId = null;
+// 并发重写任务：key -> {sessionId, abortCtrl, jobId, stopRequested, card, statusEl, stopBtn, progress}
+const activeJobs = new Map();
+let jobSeq = 0;
 let settingsProviderId = null;
 let saveTimer = null;
 let toastTimer = null;
@@ -109,20 +111,87 @@ function el(tag, cls, text) {
   return e;
 }
 
+function pywebviewApi() {
+  return (window.pywebview && window.pywebview.api) || null;
+}
+
+function saveSelectionRanges() {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return null;
+  const ranges = [];
+  for (let i = 0; i < sel.rangeCount; i++) ranges.push(sel.getRangeAt(i).cloneRange());
+  return ranges;
+}
+
+function restoreSelectionRanges(ranges) {
+  if (!ranges) return;
+  const sel = window.getSelection();
+  if (!sel) return;
+  sel.removeAllRanges();
+  ranges.forEach((r) => sel.addRange(r));
+}
+
+// 复制：优先走桌面端原生剪贴板桥接（Qt 后端下 navigator.clipboard 会触发
+// pywebview 权限回调的 TypeError bug）；桥接不可用时才用 execCommand / 浏览器 API 兜底。
 async function copyText(text, successMsg) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = el("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
+  const apiObj = pywebviewApi();
+  const hasBridge = !!(apiObj && typeof apiObj.clipboard_write === "function");
+  if (hasBridge) {
+    try {
+      const r = await apiObj.clipboard_write(text);
+      if (r && r.ok) {
+        if (successMsg) toast(successMsg);
+        return true;
+      }
+    } catch { /* 继续走兜底 */ }
   }
-  if (successMsg) toast(successMsg);
+  const savedRanges = saveSelectionRanges();
+  let ok = false;
+  const ta = el("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  try {
+    ta.focus();
+    ta.select();
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  restoreSelectionRanges(savedRanges);
+  if (ok) {
+    if (successMsg) toast(successMsg);
+    return true;
+  }
+  if (!hasBridge) {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (successMsg) toast(successMsg);
+      return true;
+    } catch { /* 落到失败提示 */ }
+  }
+  toast("复制失败：无法写入系统剪贴板，请重试。");
+  return false;
+}
+
+// 读取系统剪贴板文本；桥接存在但失败时直接返回失败，不再试 navigator.clipboard（避免 Qt 权限 bug）
+async function readClipboardText() {
+  const apiObj = pywebviewApi();
+  if (apiObj && typeof apiObj.clipboard_read === "function") {
+    try {
+      const r = await apiObj.clipboard_read();
+      if (r && r.ok) return { ok: true, text: r.text || "" };
+    } catch { /* 返回失败 */ }
+    return { ok: false, text: "" };
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    return { ok: true, text };
+  } catch {
+    return { ok: false, text: "" };
+  }
 }
 
 /* ---------------- 通用右键菜单 ---------------- */
@@ -174,14 +243,30 @@ document.addEventListener("keydown", (e) => {
 });
 window.addEventListener("resize", closeContextMenu);
 
-// 卡片栏内右键菜单：复制选中 / 复制整栏 / 全选整栏
-function attachPaneContextMenu(body, getAllText, copyAllLabel) {
-  body.addEventListener("contextmenu", (e) => {
+// 卡片栏右键菜单：复制选中 / 复制整栏 / 全选整栏。
+// 监听绑在整个栏容器（含文字下方的空白区），否则栏高大于文字时点空区无菜单；
+// 并记住栏内最近一次选区，某些引擎右键会收起选区，仍能复制选中部分。
+let lastPaneSelection = null; // {body, text}
+
+function rememberPaneSelection(body) {
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount && !sel.isCollapsed && sel.anchorNode && body.contains(sel.anchorNode)) {
+    lastPaneSelection = { body, text: sel.toString() };
+  }
+}
+
+function attachPaneContextMenu(paneEl, body, getAllText, copyAllLabel) {
+  body.addEventListener("mouseup", () => rememberPaneSelection(body));
+  body.addEventListener("keyup", () => rememberPaneSelection(body));
+  paneEl.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     const sel = window.getSelection();
     let selected = "";
     if (sel && sel.rangeCount && sel.anchorNode && body.contains(sel.anchorNode)) {
       selected = sel.toString();
+    }
+    if (!selected && lastPaneSelection && lastPaneSelection.body === body) {
+      selected = lastPaneSelection.text;
     }
     showContextMenu(e.clientX, e.clientY, [
       {
@@ -465,10 +550,6 @@ async function createAndSelectSession() {
 }
 
 async function selectSession(id) {
-  if (generating && id !== currentSessionId) {
-    toast("正在生成中，请先点击「停止」再切换会话。");
-    return;
-  }
   currentSessionId = id;
   showRewriteView();
   // 若该会话存有预设名且下拉中存在，同步到预设选择
@@ -480,6 +561,7 @@ async function selectSession(id) {
   renderSessions();
   syncHeader();
   await loadTurns();
+  renderStreamingCards();
 }
 
 document.addEventListener("click", (e) => {
@@ -520,15 +602,38 @@ function syncExpandLabels(card) {
   card.querySelectorAll(".expand-btn").forEach((b) => { b.textContent = collapsed ? "展开" : "收起"; });
 }
 
+function updateEmptyState() {
+  const hasAny = els.completedCards.children.length > 0 || els.streamingCards.children.length > 0;
+  els.emptyState.hidden = hasAny;
+}
+
+// 只重渲染已完成卡片；进行中的流式卡片由 activeJobs 维护，互不干扰
 function renderTurns() {
-  els.cardFlow.innerHTML = "";
-  if (!currentTurns.length) {
-    const empty = el("div", "empty-state");
-    empty.innerHTML = `<div class="big">尚无重写记录</div>在下方粘贴或输入需要重写的原文（支持多段长文），<br>按 Ctrl+Enter（或点击「重写」）开始。`;
-    els.cardFlow.appendChild(empty);
+  els.completedCards.innerHTML = "";
+  for (const turn of currentTurns) els.completedCards.appendChild(renderTurnCard(turn));
+  updateEmptyState();
+}
+
+// 按当前会话重新挂载仍在进行的流式卡片（切会话回来不丢）
+function renderStreamingCards() {
+  els.streamingCards.innerHTML = "";
+  for (const job of activeJobs.values()) {
+    if (job.sessionId === currentSessionId) els.streamingCards.appendChild(job.card);
+  }
+  updateEmptyState();
+}
+
+function updateJobStatus() {
+  const n = activeJobs.size;
+  if (!n) {
+    els.streamStatus.textContent = "";
     return;
   }
-  for (const turn of currentTurns) els.cardFlow.appendChild(renderTurnCard(turn));
+  const latest = [...activeJobs.values()].pop();
+  const progress = latest && latest.progress ? ` · ${latest.progress}` : "";
+  els.streamStatus.textContent = n === 1
+    ? `正在重写${progress}…`
+    : `${n} 个任务正在重写${progress}…`;
 }
 
 function renderTurnCard(turn) {
@@ -546,8 +651,8 @@ function renderTurnCard(turn) {
   const right = makePane("重写结果", turn.output);
   wireExpand(card, left.expandBtn);
   wireExpand(card, right.expandBtn);
-  attachPaneContextMenu(left.body, () => turn.raw_input, "复制原文");
-  attachPaneContextMenu(right.body, () => turn.output, "复制结果");
+  attachPaneContextMenu(left.pane, left.body, () => turn.raw_input, "复制原文");
+  attachPaneContextMenu(right.pane, right.body, () => turn.output, "复制结果");
   const content = el("div", "turn-content", null);
   content.append(left.pane, right.pane);
 
@@ -589,7 +694,7 @@ function renderTurnCard(turn) {
       );
     } else {
       const p = makeDiffPane("对比", diffData.segments, true, true);
-      attachPaneContextMenu(p.body, () => p.body.innerText, "复制可见文本");
+      attachPaneContextMenu(p.pane, p.body, () => p.body.innerText, "复制可见文本");
       diffColumns.appendChild(p.pane);
     }
     diffColumns.querySelectorAll(".expand-btn").forEach((b) => wireExpand(card, b));
@@ -677,7 +782,7 @@ function makeDiffPane(title, segments, showDel, showIns, getAllText = null, copy
   }
   body.appendChild(frag);
   pane.append(head, body);
-  if (copyAllLabel && getAllText) attachPaneContextMenu(body, getAllText, copyAllLabel);
+  if (copyAllLabel && getAllText) attachPaneContextMenu(pane, body, getAllText, copyAllLabel);
   return { pane, body };
 }
 
@@ -720,14 +825,19 @@ async function loadTurns() {
   renderTurns();
 }
 
-function setGeneratingUI(on) {
-  generating = on;
-  els.rewriteBtn.classList.toggle("stopping", on);
-  els.rewriteBtnText.textContent = on ? "停止" : "重写";
-  for (const s of [els.modelSelect, els.tempSelect, els.topPSelect, els.presetSelect]) s.disabled = on;
-  els.editPresetBtn.disabled = on;
-  els.inputBox.disabled = on;
-  if (!on) els.streamStatus.textContent = "";
+// 停止某个进行中的任务（流式卡片上的按钮）：先通知后端停止上游，再中断本地连接兜底
+function stopJob(key) {
+  const job = activeJobs.get(key);
+  if (!job) return;
+  job.stopRequested = true;
+  if (job.stopBtn) {
+    job.stopBtn.disabled = true;
+    job.stopBtn.textContent = "停止中…";
+  }
+  if (job.jobId) {
+    fetch(`/api/jobs/${job.jobId}/stop`, { method: "POST", keepalive: true }).catch(() => {});
+  }
+  if (job.abortCtrl) job.abortCtrl.abort();
 }
 
 function findSelectionForModel(model) {
@@ -738,7 +848,6 @@ function findSelectionForModel(model) {
 }
 
 function regenerateTurn(turn) {
-  if (generating) { toast("正在生成中，请先停止。"); return; }
   const selection = findSelectionForModel(turn.model);
   if (!selection) {
     toast(`该轮模型「${turn.model}」已不在模型设置中，请先添加该模型或改用当前模型重写。`);
@@ -757,7 +866,6 @@ function regenerateTurn(turn) {
 }
 
 async function startRewrite(opts = {}) {
-  if (generating) return;
   const text = opts.text != null ? opts.text : els.inputBox.value;
   if (!text || !text.trim()) { toast("请先粘贴或输入需要重写的原文。"); els.inputBox.focus(); return; }
 
@@ -773,15 +881,32 @@ async function startRewrite(opts = {}) {
 
   if (!currentSessionId) await createAndSelectSession();
 
-  stopRequested = false;
-  abortCtrl = new AbortController();
-  currentJobId = null;
-  setGeneratingUI(true);
+  // 并发任务：每张流式卡片独立，提交后立即释放输入框，可继续发送下一卡
+  const jobKey = ++jobSeq;
+  const job = {
+    key: jobKey,
+    sessionId: currentSessionId,
+    abortCtrl: new AbortController(),
+    jobId: null,
+    stopRequested: false,
+    progress: "",
+    card: null,
+    statusEl: null,
+    stopBtn: null,
+  };
+  activeJobs.set(jobKey, job);
 
-  // 临时流式卡片
-  const tempCard = renderStreamingCard(text, selection.model, temp, topP, preset.name);
-  els.cardFlow.appendChild(tempCard.card);
+  const tempCard = renderStreamingCard(text, selection.model, temp, topP, preset.name, () => stopJob(jobKey));
+  job.card = tempCard.card;
+  job.statusEl = tempCard.status;
+  job.stopBtn = tempCard.stopBtn;
+  renderStreamingCards();
   tempCard.card.scrollIntoView({ behavior: "smooth", block: "end" });
+  if (fromComposer) {
+    els.inputBox.value = "";
+    autoGrowInput();
+  }
+  updateJobStatus();
 
   let pending = "";
   const flushTimer = setInterval(() => {
@@ -808,7 +933,7 @@ async function startRewrite(opts = {}) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        session_id: currentSessionId,
+        session_id: job.sessionId,
         text,
         model: selection.model,
         provider_id: selection.providerId,
@@ -817,7 +942,7 @@ async function startRewrite(opts = {}) {
         preset_name: preset.name || "",
         prompt: preset.prompt || "",
       }),
-      signal: abortCtrl.signal,
+      signal: job.abortCtrl.signal,
     });
     if (!resp.ok) {
       const data = await resp.json().catch(() => ({}));
@@ -840,14 +965,15 @@ async function startRewrite(opts = {}) {
         if (!parsed) continue;
         const { event, data } = parsed;
         if (event === "meta") {
-          currentJobId = data.job_id;
+          job.jobId = data.job_id;
+          job.progress = `共 ${data.total_blocks} 块`;
           tempCard.status.textContent = ` · 生成中（共 ${data.total_blocks} 块）`;
-          els.streamStatus.textContent = `正在重写（共 ${data.total_blocks} 块）…`;
+          updateJobStatus();
         } else if (event === "block_start") {
           if (data.kind === "rewrite") {
-            const s = `正在重写第 ${data.index + 1}/${data.total} 块…`;
+            job.progress = `第 ${data.index + 1}/${data.total} 块`;
             tempCard.status.textContent = ` · 生成中（第 ${data.index + 1}/${data.total} 块）`;
-            els.streamStatus.textContent = s;
+            updateJobStatus();
           }
         } else if (event === "delta") {
           pending += data.text || "";
@@ -872,11 +998,10 @@ async function startRewrite(opts = {}) {
     flushNow();
   }
 
-  const wasStopped = stopRequested || (streamError && (streamError.__aborted || streamError.name === "AbortError"));
-  setGeneratingUI(false);
-  abortCtrl = null;
-  currentJobId = null;
-  stopRequested = false;
+  const wasStopped = job.stopRequested || (streamError && (streamError.__aborted || streamError.name === "AbortError"));
+  activeJobs.delete(jobKey);
+  renderStreamingCards();
+  updateJobStatus();
 
   if (streamError || !doneData) {
     tempCard.card.remove();
@@ -885,17 +1010,16 @@ async function startRewrite(opts = {}) {
     return;
   }
 
-  // 成功：用服务端落盘的真实记录替换临时卡片
-  if (doneData.session_id) currentSessionId = doneData.session_id;
+  // 成功：临时卡片已摘除，刷新该会话的已完成卡片（不影响其它仍在进行的流式卡片）
+  const doneSessionId = doneData.session_id || job.sessionId;
   await refreshSessions().catch(() => {});
-  await loadTurns().catch(() => {});
-  syncHeader();
-  els.cardFlow.scrollTop = els.cardFlow.scrollHeight;
-  if (fromComposer) { els.inputBox.value = ""; autoGrowInput(); }
-  els.inputBox.focus();
+  if (doneSessionId === currentSessionId) {
+    await loadTurns().catch(() => {});
+    syncHeader();
+  }
 }
 
-function renderStreamingCard(rawText, model, temp, topP, presetName) {
+function renderStreamingCard(rawText, model, temp, topP, presetName, onStop = null) {
   const card = el("article", "turn-card streaming");
   const meta = el("div", "turn-meta");
   meta.textContent = `${model} · 温度： ${escNum(temp)} · Top_p： ${escNum(topP)}` +
@@ -910,12 +1034,15 @@ function renderStreamingCard(rawText, model, temp, topP, presetName) {
   right.body.appendChild(outNode);
   wireExpand(card, left.expandBtn);
   wireExpand(card, right.expandBtn);
-  attachPaneContextMenu(left.body, () => rawText, "复制原文");
-  attachPaneContextMenu(right.body, () => outNode.data, "复制结果");
+  attachPaneContextMenu(left.pane, left.body, () => rawText, "复制原文");
+  attachPaneContextMenu(right.pane, right.body, () => outNode.data, "复制结果");
   const content = el("div", "turn-content");
   content.append(left.pane, right.pane);
-  card.append(meta, content);
-  return { card, outNode, status };
+  const actions = el("div", "turn-actions");
+  const stopBtn = actionButton("■ 停止生成", () => { if (onStop) onStop(); }, true);
+  actions.appendChild(stopBtn);
+  card.append(meta, content, actions);
+  return { card, outNode, status, stopBtn };
 }
 
 function parseSseBlock(block) {
@@ -933,15 +1060,7 @@ function parseSseBlock(block) {
   }
 }
 
-async function stopGeneration() {
-  stopRequested = true;
-  if (currentJobId) {
-    try {
-      await fetch(`/api/jobs/${currentJobId}/stop`, { method: "POST", keepalive: true });
-    } catch { /* 本地 abort 兜底 */ }
-  }
-  if (abortCtrl) abortCtrl.abort();
-}
+// （停止改为每张流式卡片独立按钮，见 stopJob）
 
 /* ---------------- 视图切换 ---------------- */
 
@@ -1050,7 +1169,6 @@ function renderPresetEditor() {
 }
 
 async function openSettings() {
-  if (generating) { toast("正在生成中，请先停止再打开模型设置。"); return; }
   settingsProviderId = config.selected_provider_id || (config.providers[0] && config.providers[0].id);
   renderProviders();
   renderProviderForm();
@@ -1089,7 +1207,6 @@ async function savePresetModal() {
 /* ---------------- 事件绑定 ---------------- */
 
 els.newSessionBtn.addEventListener("click", async () => {
-  if (generating) { toast("正在生成中，请先停止再新建会话。"); return; }
   try {
     await createAndSelectSession();
   } catch (err) { toast(`新建会话失败：${err.message}`); }
@@ -1104,8 +1221,9 @@ els.backBtn.addEventListener("click", () => {
 });
 
 els.rewriteBtn.addEventListener("click", () => {
-  if (generating) stopGeneration();
-  else startRewrite();
+  // 主按钮始终是「重写」：每次点击都以当前输入开启一张新卡片；
+  // 停止某个进行中的任务请点该流式卡片上的「停止生成」。
+  startRewrite();
 });
 
 els.inputBox.addEventListener("keydown", (e) => {
@@ -1131,8 +1249,10 @@ els.inputBox.addEventListener("contextmenu", (e) => {
     {
       label: "剪切",
       disabled: !editable || !hasSel,
-      onClick: () => {
-        copyText(selectedText);
+      onClick: async () => {
+        const ok = await copyText(selectedText);
+        if (!ok) return; // 复制失败不删原文，避免丢字
+        ta.focus();
         ta.setRangeText("", ta.selectionStart, ta.selectionEnd, "end");
         ta.dispatchEvent(new Event("input", { bubbles: true }));
       },
@@ -1147,13 +1267,12 @@ els.inputBox.addEventListener("contextmenu", (e) => {
       disabled: !editable,
       onClick: async () => {
         ta.focus();
-        let text = null;
-        try {
-          text = await navigator.clipboard.readText();
-        } catch { /* 回退到 execCommand 或提示手动粘贴 */ }
-        if (text) {
-          ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, "end");
-          ta.dispatchEvent(new Event("input", { bubbles: true }));
+        const res = await readClipboardText();
+        if (res.ok) {
+          if (res.text) {
+            ta.setRangeText(res.text, ta.selectionStart, ta.selectionEnd, "end");
+            ta.dispatchEvent(new Event("input", { bubbles: true }));
+          }
         } else if (!document.execCommand("paste")) {
           toast("无法读取系统剪贴板，请按 Ctrl+V 粘贴。");
         }

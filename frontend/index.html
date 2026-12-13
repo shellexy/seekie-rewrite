@@ -27,7 +27,14 @@
         <span id="streamStatus" class="stream-status"></span>
       </header>
 
-      <div id="cardFlow" class="card-flow"></div>
+      <div id="cardFlow" class="card-flow">
+        <div id="completedCards" class="cards-stack"></div>
+        <div id="streamingCards" class="cards-stack"></div>
+        <div id="emptyState" class="empty-state" hidden>
+          <div class="big">尚无重写记录</div>
+          在下方粘贴或输入需要重写的原文（支持多段长文），<br>按 Ctrl+Enter（或点击「重写」）开始。
+        </div>
+      </div>
 
       <section class="composer" id="composer">
         <textarea id="inputBox" placeholder="在此粘贴或输入需要重写的原文（支持多段长文，按 Ctrl+Enter 开始重写）……"></textarea>
@@ -47,7 +54,7 @@
           </label>
           <button id="editPresetBtn" class="ctl-edit" type="button" title="编辑当前预设提示词">编辑预设</button>
           <span class="spacer"></span>
-          <button id="rewriteBtn" class="primary-btn" type="button">
+          <button id="rewriteBtn" class="primary-btn" type="button" title="开始新的重写（输入框可立即继续使用，发送到新卡片；停止请点卡片上的按钮）">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8Z"/><path d="M19 15l.9 3.1L23 19l-3.1.9L19 23l-.9-3.1L15 19l3.1-.9Z"/></svg>
             <span id="rewriteBtnText">重写</span>
           </button>

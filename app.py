@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -114,6 +115,127 @@ class SeekieApi:
             return {"ok": True, "backend": backend}
         except Exception as e:
             return {"ok": False, "error": str(e)}
+
+    # --- 原生剪贴板 ---
+    # 不用前端 navigator.clipboard：pywebview Qt 后端在权限回调里给
+    # setFeaturePermission 传 int 而非枚举，会直接抛 TypeError 导致复制/粘贴失败。
+    # 改由 Python 侧走 GUI 后端原生剪贴板，前端经 js_api 调用。
+    def clipboard_write(self, text) -> dict:
+        try:
+            return {"ok": bool(self._clipboard_write(str(text or "")))}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def clipboard_read(self) -> dict:
+        try:
+            text = self._clipboard_read()
+            return {"ok": text is not None, "text": text or ""}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "text": ""}
+
+    def _clipboard_write(self, text: str) -> bool:
+        for fn in (self._clipboard_write_qt, self._clipboard_write_gtk):
+            try:
+                if fn(text):
+                    return True
+            except Exception:
+                pass
+        return self._clipboard_write_subprocess(text)
+
+    def _clipboard_read(self) -> str | None:
+        for fn in (self._clipboard_read_qt, self._clipboard_read_gtk):
+            try:
+                text = fn()
+            except Exception:
+                continue
+            if text is not None:
+                return text
+        return self._clipboard_read_subprocess()
+
+    @staticmethod
+    def _qt_clipboard():
+        from PyQt6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is None:
+            return None
+        return app.clipboard()
+
+    def _clipboard_write_qt(self, text: str) -> bool:
+        clip = self._qt_clipboard()
+        if clip is None:
+            return False
+        clip.setText(text)
+        return True
+
+    def _clipboard_read_qt(self) -> str | None:
+        clip = self._qt_clipboard()
+        if clip is None:
+            return None
+        return clip.text()
+
+    @staticmethod
+    def _gtk_clipboard():
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk, Gdk
+
+        return Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+
+    def _clipboard_write_gtk(self, text: str) -> bool:
+        clip = self._gtk_clipboard()
+        if clip is None:
+            return False
+        clip.set_text(text, len(text.encode("utf-8")))
+        try:
+            clip.store()
+        except Exception:
+            pass
+        return True
+
+    def _clipboard_read_gtk(self) -> str | None:
+        clip = self._gtk_clipboard()
+        if clip is None:
+            return None
+        return clip.wait_for_text()
+
+    @staticmethod
+    def _clipboard_write_subprocess(text: str) -> bool:
+        candidates = []
+        if os.environ.get("WAYLAND_DISPLAY"):
+            candidates.append(["wl-copy"])
+        candidates += [["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]]
+        for cmd in candidates:
+            if not shutil.which(cmd[0]):
+                continue
+            try:
+                r = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=10)
+                if r.returncode == 0:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    @staticmethod
+    def _clipboard_read_subprocess() -> str | None:
+        candidates = []
+        if os.environ.get("WAYLAND_DISPLAY"):
+            candidates.append(["wl-paste", "--no-newline"])
+        candidates += [
+            ["xclip", "-selection", "clipboard", "-o"],
+            ["xsel", "--clipboard", "--output"],
+        ]
+        for cmd in candidates:
+            if not shutil.which(cmd[0]):
+                continue
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+                if r.returncode == 0:
+                    return r.stdout
+            except Exception:
+                continue
+        return None
 
     def _toggle(self) -> str:
         if self.window is None:
