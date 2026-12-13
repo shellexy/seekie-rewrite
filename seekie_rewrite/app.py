@@ -241,6 +241,34 @@ def _bfs_find(root, predicate, max_depth: int = 6):
     return None
 
 
+_QT_DEVTOOLS_CONTROLLER_CLS = None
+
+
+def _qt_devtools_controller_cls():
+    """创建 DevTools 控制器类（QObject + 信号），类缓存避免重复定义。
+
+    控制器必须生活在 GUI 线程：toggle_requested 在桥接线程 emit 后，
+    _dispatch 由 Qt 排队到控制器所属线程（GUI 线程）执行。
+    """
+    global _QT_DEVTOOLS_CONTROLLER_CLS
+    if _QT_DEVTOOLS_CONTROLLER_CLS is None:
+        from PyQt6.QtCore import QObject, pyqtSignal
+
+        class _QtDevToolsController(QObject):
+            toggle_requested = pyqtSignal()
+
+            def __init__(self):
+                super().__init__()
+                self.on_toggle = None
+
+            def _dispatch(self):
+                if self.on_toggle is not None:
+                    self.on_toggle()
+
+        _QT_DEVTOOLS_CONTROLLER_CLS = _QtDevToolsController
+    return _QT_DEVTOOLS_CONTROLLER_CLS
+
+
 class SeekieApi:
     """暴露给前端的 pywebview js_api（Ctrl+Shift+I / F12 打开开发者工具）。"""
 
@@ -250,13 +278,85 @@ class SeekieApi:
         self._qt_dev_view = None
         self._qt_dev_page = None
         self._qt_main_page = None
+        self._qt_controller = None  # GUI 线程控制器：桥接线程经信号排队在此切换 DevTools
 
     def toggle_devtools(self) -> dict:
         try:
+            if self._running_qt_app() is not None and self._looks_like_qt_native():
+                # Qt 后端：js_api 回调跑在 pywebview 桥接线程上，若直接在这里创建
+                # QWebEngineView/QWebEnginePage（父对象在 GUI 线程）会报 "Cannot
+                # create children for a parent that is in a different thread"，
+                # 随后 Chromium 在非 UI 线程被调用直接崩溃。改经 GUI 线程上的
+                # 控制器信号排队执行切换（见 ensure_qt_devtools_controller）。
+                ctrl = self.ensure_qt_devtools_controller(self._running_qt_app())
+                if ctrl is None:
+                    return {"ok": False, "error": "DevTools 控制器初始化失败"}
+                ctrl.toggle_requested.emit()
+                return {"ok": True, "backend": "qt"}
             backend = self._toggle()
             return {"ok": True, "backend": backend}
         except Exception as e:
             return {"ok": False, "error": str(e)}
+
+    @staticmethod
+    def _running_qt_app():
+        """Qt 后端已在运行时返回 QCoreApplication 实例，否则 None（GTK/无 Qt 时）。"""
+        try:
+            from PyQt6.QtCore import QCoreApplication
+
+            return QCoreApplication.instance()
+        except Exception:
+            return None
+
+    def _looks_like_qt_native(self) -> bool:
+        """只读探测原生窗口树中是否存在 Qt WebView（带 page() 的对象），不创建任何对象。"""
+        if self.window is None:
+            return False
+        native = getattr(self.window, "native", None)
+        if native is None:
+            return False
+        try:
+            return _bfs_find(native, lambda o: callable(getattr(o, "page", None))) is not None
+        except Exception:
+            return False
+
+    def ensure_qt_devtools_controller(self, app=None):
+        """确保存在绑定在 GUI 线程上的 DevTools 控制器并返回它。
+
+        启动阶段（QApplication 尚不存在）由主线程预创建；若在桥接线程创建，
+        则 moveToThread 到 GUI 线程。失败返回 None，调用方报错而不是回退同步执行
+        （同步执行在桥接线程上会直接崩溃进程）。
+        """
+        if self._qt_controller is not None:
+            return self._qt_controller
+        try:
+            ctrl = _qt_devtools_controller_cls()()
+            ctrl.on_toggle = self._toggle_qt_from_gui_thread
+            ctrl.toggle_requested.connect(ctrl._dispatch)
+            if app is not None:
+                from PyQt6.QtCore import QThread
+
+                if QThread.currentThread() is not app.thread():
+                    ctrl.moveToThread(app.thread())
+            self._qt_controller = ctrl
+            return ctrl
+        except Exception:
+            return None
+
+    def _toggle_qt_from_gui_thread(self) -> None:
+        """在 GUI 线程执行的 Qt DevTools 切换（经控制器信号排队至此）；异常只打印不外抛。"""
+        try:
+            if self.window is None:
+                raise RuntimeError("窗口尚未创建")
+            native = getattr(self.window, "native", None)
+            if native is None:
+                raise RuntimeError("无法获取原生窗口对象")
+            qt_view = _bfs_find(native, lambda o: callable(getattr(o, "page", None)))
+            if qt_view is None:
+                raise RuntimeError("未找到 Qt WebView")
+            self._toggle_qt(qt_view)
+        except Exception as e:
+            print(f"seekie-rewrite: 切换开发者工具失败：{e}", file=sys.stderr, flush=True)
 
     # --- 原生剪贴板 ---
     # 不用前端 navigator.clipboard：pywebview Qt 后端在权限回调里给
@@ -393,6 +493,8 @@ class SeekieApi:
             return self._toggle_gtk(gtk_view)
         raise RuntimeError("当前 GUI 后端不支持开发者工具")
 
+    # 仅限 GUI 线程调用：pywebview 桥接线程直调会跨线程创建 QWebEngine 对象导致崩溃
+    # （见 toggle_devtools / _toggle_qt_from_gui_thread）
     def _toggle_qt(self, view) -> str:
         main_page = view.page()
         if self._qt_dev_view is None:
@@ -540,6 +642,10 @@ def main() -> None:
     if gui in (None, "qt"):
         _patch_qt_mouse_selection()  # 恢复左键拖选文字（见函数注释）
     _set_app_identity(gui)  # 窗口身份（app_id / WM_CLASS）与 .desktop 对齐，任务栏图标可区分
+    if gui in (None, "qt"):
+        # 在主线程（即未来的 GUI 线程）预创建 DevTools 控制器，使桥接线程的
+        # toggle_devtools 只需发信号即可排队到 GUI 线程执行（见 SeekieApi.toggle_devtools）
+        api.ensure_qt_devtools_controller()
     print(f"seekie-rewrite 使用 GUI 后端：{gui or '（pywebview 默认）'}", flush=True)
     icon = _icon_path()  # doc/logo.png（包内 assets/logo.png），用作窗口/任务栏图标
     attempts = []

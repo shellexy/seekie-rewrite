@@ -170,6 +170,27 @@ class QtDevToolsTest(unittest.TestCase):
             self.assertEqual(len(FakeQtDevView.instances), 1)  # 复用同一窗口
 
 
+class QtDevToolsQueuedTest(unittest.TestCase):
+    """Qt 后端运行时 toggle 必须经 GUI 线程控制器信号排队，不得在桥接线程同步创建
+    （同步创建会报跨线程父子错误并让 Chromium 崩溃）。"""
+
+    def test_toggle_emits_controller_signal_without_sync_creation(self):
+        api = SeekieApi()
+        api.window = types.SimpleNamespace(native=FakeQtBrowserView())
+        emitted = []
+
+        class FakeSignal:
+            def emit(self):
+                emitted.append(1)
+
+        api._qt_controller = types.SimpleNamespace(toggle_requested=FakeSignal())
+        with mock.patch.object(SeekieApi, "_running_qt_app", return_value=object()):
+            r = api.toggle_devtools()
+        self.assertEqual(r, {"ok": True, "backend": "qt"})
+        self.assertEqual(emitted, [1])
+        self.assertIsNone(api._qt_dev_view)  # 未同步创建，等待 GUI 线程执行
+
+
 class NoWindowTest(unittest.TestCase):
     def test_no_window_returns_error_not_raise(self):
         api = SeekieApi()
