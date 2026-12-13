@@ -590,7 +590,7 @@ function makePane(title, bodyText) {
   const pane = el("div", "pane");
   const head = el("div", "pane-head");
   head.appendChild(el("span", "pane-title", title));
-  const expandBtn = el("button", "expand-btn", "收起"); // 默认展开：高度随内容自适应
+  const expandBtn = el("button", "expand-btn", "展开"); // 默认收起（卡片带 collapsed 类）：栏体限高 320px
   expandBtn.type = "button";
   head.appendChild(expandBtn);
   const body = el("div", "pane-body");
@@ -646,7 +646,7 @@ function updateJobStatus() {
 }
 
 function renderTurnCard(turn) {
-  const card = el("article", "turn-card");
+  const card = el("article", "turn-card collapsed"); // 默认收起
   card.dataset.turnId = turn.id;
 
   const presetName = presetOfTurn(turn);
@@ -774,7 +774,7 @@ function makeDiffPane(title, segments, showDel, showIns, getAllText = null, copy
   const pane = el("div", "pane");
   const head = el("div", "pane-head");
   head.appendChild(el("span", "pane-title", title));
-  const expandBtn = el("button", "expand-btn", "收起");
+  const expandBtn = el("button", "expand-btn", "展开"); // 与卡片默认收起一致
   expandBtn.type = "button";
   head.appendChild(expandBtn);
   const body = el("div", "diff-body");
@@ -918,15 +918,23 @@ async function startRewrite(opts = {}) {
   updateJobStatus();
 
   let pending = "";
+  function appendOut(text) {
+    tempCard.outNode.appendData(text);
+    // 收起状态下结果栏限高滚动：流式期间自动贴底，正在输出的内容始终可见
+    if (tempCard.card.classList.contains("collapsed")) {
+      const body = tempCard.outBody;
+      body.scrollTop = body.scrollHeight;
+    }
+  }
   const flushTimer = setInterval(() => {
     if (pending) {
-      tempCard.outNode.appendData(pending);
+      appendOut(pending);
       pending = "";
       maybeScrollBottom();
     }
   }, 100);
   function flushNow() {
-    if (pending) { tempCard.outNode.appendData(pending); pending = ""; }
+    if (pending) { appendOut(pending); pending = ""; }
   }
   function maybeScrollBottom() {
     const flow = els.cardFlow;
@@ -1029,7 +1037,7 @@ async function startRewrite(opts = {}) {
 }
 
 function renderStreamingCard(rawText, model, temp, topP, presetName, onStop = null) {
-  const card = el("article", "turn-card streaming");
+  const card = el("article", "turn-card streaming collapsed"); // 默认收起，流式时结果栏自动贴底
   const meta = el("div", "turn-meta");
   meta.textContent = `${model} · 温度： ${escNum(temp)} · Top_p： ${escNum(topP)}` +
     (presetName ? ` · 预设： ${presetName}` : "");
@@ -1051,7 +1059,7 @@ function renderStreamingCard(rawText, model, temp, topP, presetName, onStop = nu
   const stopBtn = actionButton("■ 停止生成", () => { if (onStop) onStop(); }, true);
   actions.appendChild(stopBtn);
   card.append(meta, content, actions);
-  return { card, outNode, status, stopBtn };
+  return { card, outNode, outBody: right.body, status, stopBtn };
 }
 
 function parseSseBlock(block) {

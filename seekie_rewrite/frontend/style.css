@@ -238,8 +238,8 @@ select, input, textarea { font-family: inherit; }
 }
 .expand-btn:hover { background: var(--accent-soft); color: var(--accent-text); }
 
-/* 默认展开：高度随内容自适应（不设上限，由卡片流整体滚动）；
-   点击「收起」后回到 320px 限高并在栏内滚动。 */
+/* 默认收起：栏体限高 320px 并在栏内滚动；点击「展开」后高度随内容自适应
+   （不设上限，由卡片流整体滚动）。收起且流式输出时结果栏自动贴底（见 app.js）。 */
 .pane-body, .diff-body {
   white-space: pre-wrap;
   word-break: break-word;

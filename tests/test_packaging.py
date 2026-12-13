@@ -43,6 +43,14 @@ class PackagingTest(unittest.TestCase):
         self.assertTrue(Path(icon).is_file())
         self.assertEqual(Path(icon).name, "logo.png")
 
+    def test_cards_default_collapsed_and_stream_autoscroll(self):
+        js = (FRONTEND_DIR / "app.js").read_text(encoding="utf-8")
+        # 卡片（完成态与流式态）默认带 collapsed 类，按钮初始文案为「展开」
+        self.assertIn('"turn-card collapsed"', js)
+        self.assertIn('"turn-card streaming collapsed"', js)
+        # 收起时流式追加后结果栏自动贴底
+        self.assertIn("body.scrollTop = body.scrollHeight", js)
+
     def test_frontend_inside_package(self):
         self.assertTrue((FRONTEND_DIR / "index.html").is_file())
         self.assertTrue((FRONTEND_DIR / "app.js").is_file())
