@@ -19,6 +19,7 @@
   --ins-bg: #dcf3e2;
   --ins-ink: #137333;
   --shadow: 0 1px 3px rgba(60, 48, 120, 0.06), 0 4px 16px rgba(60, 48, 120, 0.05);
+  --scrollbar-w: 9px; /* 与下方 ::-webkit-scrollbar 宽度一致；卡片流预留此宽度的滚动槽，输入框右缘与卡片齐平 */
 }
 
 * { box-sizing: border-box; }
@@ -170,7 +171,7 @@ select, input, textarea { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 2px 2px 12px;
+  padding: 2px 0 12px;
   flex-wrap: wrap;
 }
 .main-head h1 { font-size: 19px; margin: 0; font-weight: 700; }
@@ -184,7 +185,9 @@ select, input, textarea { font-family: inherit; }
 }
 .stream-status { color: var(--accent-text); font-size: 12.5px; margin-left: auto; }
 
-.card-flow { flex: 1; overflow-y: auto; min-height: 0; padding: 2px 2px 8px; display: flex; flex-direction: column; gap: 14px; }
+/* overflow-y: scroll + scrollbar-gutter: 滚动槽常驻，卡片宽度不随滚动条出现/消失变化；
+   两侧不再加内边距，卡片边框与下方输入框（composer）左右对齐（composer 右内缩一个滚动槽宽） */
+.card-flow { flex: 1; overflow-y: scroll; scrollbar-gutter: stable; min-height: 0; padding: 2px 0 8px; display: flex; flex-direction: column; gap: 14px; }
 .cards-stack { display: flex; flex-direction: column; gap: 14px; }
 .cards-stack:empty { display: none; }
 .empty-state[hidden] { display: none !important; }
@@ -328,6 +331,7 @@ select, input, textarea { font-family: inherit; }
   box-shadow: var(--shadow);
   padding: 12px;
   margin-top: 10px;
+  margin-right: var(--scrollbar-w); /* 右缘与卡片流内的卡片对齐（避开常驻滚动槽） */
 }
 #inputBox {
   width: 100%;
@@ -409,6 +413,7 @@ select, input, textarea { font-family: inherit; }
 
 .settings-body {
   flex: 1;
+  margin-right: var(--scrollbar-w); /* 右缘与卡片/输入框对齐 */
   min-height: 0;
   display: flex;
   background: var(--card);
@@ -587,6 +592,6 @@ select, input, textarea { font-family: inherit; }
 }
 .toast[hidden] { display: none; }
 
-::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar { width: var(--scrollbar-w); height: var(--scrollbar-w); }
 ::-webkit-scrollbar-thumb { background: #c9c2e2; border-radius: 99px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }

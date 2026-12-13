@@ -21,6 +21,7 @@ seekie-rewrite --server-only --port 8765   # 仅启动服务（无头/调试）
 
 - pip 会自动安装依赖 `pywebview`、`PyQt6`、`PyQt6-WebEngine`；若系统已通过 apt 装好（`python3-pywebview python3-pyqt6 python3-pyqt6.qtwebengine`），pip 会直接复用
 - 安装同时生成：桌面菜单文件 `~/.local/share/applications/seekie-rewrite.desktop` 与图标 `~/.local/share/icons/hicolor/512x512/apps/seekie-rewrite.png`（`doc/logo.png`），在 GNOME/KDE 等菜单中可搜索「seekie-rewrite」启动；窗口图标同样使用此 logo
+- KDE/GNOME 任务栏图标区分：窗口身份（Wayland app_id / X11 WM_CLASS）由程序在启动时设为 `seekie-rewrite`（`seekie_rewrite/app.py` 的 `_set_app_identity`，Qt 用 `setDesktopFileName/setApplicationName`、GTK 用 `set_prgname`），与 `.desktop` 文件名及 `StartupWMClass=seekie-rewrite` 对齐；不设置时 pywebview 窗口会退化为相同的默认身份（如 `python3`），任务栏就会把多个 pywebview 程序合并为同一图标
 - 卸载：`pip uninstall seekie-rewrite --break-system-packages`
 - 开发模式也可直接运行（不走安装）：`python3 app.py` 或 `python3 -m seekie_rewrite`
 

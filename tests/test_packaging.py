@@ -31,6 +31,8 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("Exec=seekie-rewrite", text)
         self.assertIn("Icon=seekie-rewrite", text)
         self.assertIn("Name=seekie-rewrite", text)
+        # StartupWMClass 必须与程序侧 APP_ID一致（KDE 任务栏据此匹配图标/分组）
+        self.assertIn(f"StartupWMClass={seekie_app.APP_ID}", text)
 
     def test_logo_copies_identical_and_icon_path(self):
         doc_logo = (ROOT / "doc" / "logo.png").read_bytes()
@@ -45,6 +47,92 @@ class PackagingTest(unittest.TestCase):
         self.assertTrue((FRONTEND_DIR / "index.html").is_file())
         self.assertTrue((FRONTEND_DIR / "app.js").is_file())
         self.assertTrue((FRONTEND_DIR / "vendor" / "diff-match-patch.js").is_file())
+
+
+class AppIdentityTest(unittest.TestCase):
+    """窗口身份（Wayland app_id / X11 WM_CLASS）必须与 .desktop 的 seekie-rewrite 对齐，
+    否则 KDE 任务栏会把多个 pywebview 程序合并成同一个图标。"""
+
+    def _install_fakes(self):
+        import sys
+        import types
+
+        saved = {}
+
+        def swap(name, mod):
+            saved[name] = sys.modules.get(name)
+            sys.modules[name] = mod
+
+        qt_calls = []
+
+        class FakeQGuiApplication:
+            @staticmethod
+            def setApplicationName(v):
+                qt_calls.append(("setApplicationName", v))
+
+            @staticmethod
+            def setApplicationDisplayName(v):
+                qt_calls.append(("setApplicationDisplayName", v))
+
+            @staticmethod
+            def setDesktopFileName(v):
+                qt_calls.append(("setDesktopFileName", v))
+
+        qtgui = types.ModuleType("PyQt6.QtGui")
+        qtgui.QGuiApplication = FakeQGuiApplication
+        pkg = types.ModuleType("PyQt6")
+        pkg.QtGui = qtgui
+        swap("PyQt6", pkg)
+        swap("PyQt6.QtGui", qtgui)
+
+        glib_calls = []
+
+        class FakeGLib:
+            @staticmethod
+            def set_prgname(v):
+                glib_calls.append(("set_prgname", v))
+
+            @staticmethod
+            def set_application_name(v):
+                glib_calls.append(("set_application_name", v))
+
+        gi = types.ModuleType("gi")
+        gi.require_version = lambda *_a, **_k: None
+        repo = types.ModuleType("gi.repository")
+        repo.GLib = FakeGLib
+        gi.repository = repo
+        swap("gi", gi)
+        swap("gi.repository", repo)
+        return saved, qt_calls, glib_calls
+
+    def _restore(self, saved):
+        import sys
+
+        for name, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+
+    def test_qt_identity_sets_app_id_and_desktop_filename(self):
+        saved, qt_calls, glib_calls = self._install_fakes()
+        try:
+            seekie_app._set_app_identity("qt")
+        finally:
+            self._restore(saved)
+        self.assertIn(("setApplicationName", "seekie-rewrite"), qt_calls)
+        self.assertIn(("setDesktopFileName", "seekie-rewrite"), qt_calls)
+        self.assertEqual(glib_calls, [])  # qt 后端不应触碰 GLib
+
+    def test_gtk_identity_sets_prgname(self):
+        saved, qt_calls, glib_calls = self._install_fakes()
+        try:
+            seekie_app._set_app_identity("gtk")
+        finally:
+            self._restore(saved)
+        self.assertIn(("set_prgname", "seekie-rewrite"), glib_calls)
+        self.assertIn(("set_application_name", "seekie-rewrite"), glib_calls)
+        self.assertEqual(qt_calls, [])  # gtk 后端不应触碰 Qt
 
 
 if __name__ == "__main__":

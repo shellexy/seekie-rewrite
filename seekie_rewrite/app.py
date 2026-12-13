@@ -22,6 +22,7 @@ from .server import make_server
 from .store import Store, default_config_dir
 
 WINDOW_TITLE = "seekie-rewrite — LLM重写工具 · 文本润色与智能重写助手"
+APP_ID = "seekie-rewrite"  # 与 .desktop 文件名（去扩展名）及图标名一致，KDE/GNOME 据此匹配窗口图标与任务栏分组
 
 
 def _icon_path() -> str | None:
@@ -34,6 +35,39 @@ def _icon_path() -> str | None:
         if c.is_file():
             return str(c)
     return None
+
+
+def _set_app_identity(gui: str | None) -> None:
+    """让窗口管理器认出本应用：设置 Wayland app_id 与 X11 WM_CLASS。
+
+    - Qt：setDesktopFileName 决定 Wayland app_id（KDE 任务栏据此匹配 .desktop 图标/分组），
+      setApplicationName 决定 X11 WM_CLASS 实例名；
+    - GTK：set_prgname 决定 WM_CLASS 实例名。
+    不设置时窗口身份退化为 python3 等默认值，KDE 任务栏会把多个 pywebview 程序
+    合并成同一图标。.desktop 中的 StartupWMClass=seekie-rewrite 与之对应
+    （KDE 匹配时大小写不敏感）。须在 webview.start() 创建 QApplication 之前调用；
+    实测 Qt 在构造 QApplication 时不会覆盖预设值（argv[0] 仅在未预设时才生效）。
+    """
+    if gui in (None, "qt"):
+        try:
+            from PyQt6.QtGui import QGuiApplication
+
+            QGuiApplication.setApplicationName(APP_ID)
+            QGuiApplication.setApplicationDisplayName(APP_ID)
+            QGuiApplication.setDesktopFileName(APP_ID)
+        except Exception:
+            pass
+    if gui in (None, "gtk"):
+        try:
+            import gi
+
+            gi.require_version("GLib", "2.0")
+            from gi.repository import GLib
+
+            GLib.set_prgname(APP_ID)
+            GLib.set_application_name(APP_ID)
+        except Exception:
+            pass
 
 
 def _pick_gui() -> str | None:
@@ -505,6 +539,7 @@ def main() -> None:
     gui = _pick_gui()
     if gui in (None, "qt"):
         _patch_qt_mouse_selection()  # 恢复左键拖选文字（见函数注释）
+    _set_app_identity(gui)  # 窗口身份（app_id / WM_CLASS）与 .desktop 对齐，任务栏图标可区分
     print(f"seekie-rewrite 使用 GUI 后端：{gui or '（pywebview 默认）'}", flush=True)
     icon = _icon_path()  # doc/logo.png（包内 assets/logo.png），用作窗口/任务栏图标
     attempts = []
