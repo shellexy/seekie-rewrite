@@ -9,17 +9,20 @@
 - **前端界面**：HTML + CSS + 原生 JS（无构建单文件逻辑，柔和浅紫白卡片风）
 - **数据存储**：JSONL 语料日志 + SQLite（会话/UI 元数据）
 
-## 运行
+## 安装与运行
 
 ```bash
-# Debian/Ubuntu（本机已装系统包时可跳过 pip）
-sudo apt install python3-pywebview python3-pyqt6 python3-pyqt6.qtwebengine
-# 或
-pip install -r requirements.txt
+# 在项目根目录安装（用户级，命令落到 ~/.local/bin/seekie-rewrite）
+pip install . --break-system-packages
 
-python3 app.py            # 打开桌面窗口
-python3 app.py --server-only --port 8765   # 仅启动服务（无头/调试）
+seekie-rewrite            # 打开桌面窗口（应用菜单中亦有图标入口）
+seekie-rewrite --server-only --port 8765   # 仅启动服务（无头/调试）
 ```
+
+- pip 会自动安装依赖 `pywebview`、`PyQt6`、`PyQt6-WebEngine`；若系统已通过 apt 装好（`python3-pywebview python3-pyqt6 python3-pyqt6.qtwebengine`），pip 会直接复用
+- 安装同时生成：桌面菜单文件 `~/.local/share/applications/seekie-rewrite.desktop` 与图标 `~/.local/share/icons/hicolor/512x512/apps/seekie-rewrite.png`（`doc/logo.png`），在 GNOME/KDE 等菜单中可搜索「seekie-rewrite」启动；窗口图标同样使用此 logo
+- 卸载：`pip uninstall seekie-rewrite --break-system-packages`
+- 开发模式也可直接运行（不走安装）：`python3 app.py` 或 `python3 -m seekie_rewrite`
 
 窗口大小、当前模型/服务、预设列表等持久化到 `~/.config/seekie-rewrite/config.json`。可用 `--config-dir` 或环境变量 `SEEKIE_REWRITE_HOME` 覆盖配置目录（测试/多实例）。
 
@@ -96,15 +99,21 @@ python3 -m unittest discover -s tests -v
 ## 目录
 
 ```
-app.py                     # 桌面入口（pywebview + 本地服务）
+app.py                     # 开发模式入口（转发到 seekie_rewrite.app:main）
+pyproject.toml             # pip 安装配置（命令 seekie-rewrite + .desktop/图标 data-files）
 seekie_rewrite/
+  app.py                   # 桌面入口（pywebview + 本地服务、剪贴板/DevTools 桥接）
   chunking.py              # Token估算、Markdown保护、切块
   llm.py                   # OpenAI兼容流式客户端（标准库）
   server.py                # HTTP + SSE 服务、API、重写编排
   store.py                 # config.json / SQLite / log.jsonl
-frontend/
-  index.html  style.css  app.js
-  diff-worker.js           # Diff Web Worker
-  vendor/diff-match-patch.js
+  frontend/
+    index.html  style.css  app.js
+    diff-worker.js         # Diff Web Worker
+    vendor/diff-match-patch.js
+  assets/logo.png          # 窗口图标（与 doc/logo.png 相同）
+packaging/
+  seekie-rewrite.desktop   # 桌面菜单文件
+  seekie-rewrite.png       # 桌面图标（与 doc/logo.png 相同）
 tests/
 ```

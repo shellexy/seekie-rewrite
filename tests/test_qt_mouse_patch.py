@@ -1,15 +1,9 @@
-import importlib.util
 import sys
 import types
 import unittest
-from pathlib import Path
 from unittest import mock
 
-_spec = importlib.util.spec_from_file_location(
-    "seekie_app", Path(__file__).resolve().parent.parent / "app.py"
-)
-seekie_app = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(seekie_app)
+from seekie_rewrite import app as seekie_app
 
 
 class FakeBaseView:

@@ -19,7 +19,7 @@ from .chunking import compose_prompt, parse_blocks
 from .llm import Aborted, LLMError, stream_chat
 from .store import Store
 
-FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+FRONTEND_DIR = Path(__file__).resolve().parent / "frontend"
 
 # 终端调试输出锁：并发任务的请求头/增量片段分次写入，避免单次 write 被撕碎；
 # 不锁整个请求过程（那会把并发串行化）。

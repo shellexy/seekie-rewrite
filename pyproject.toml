@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "seekie-rewrite"
+version = "0.1.0"
+description = "桌面端文本润色与智能重写工具（长文本流式重写、Markdown 保护切块、红绿 Diff、JSONL 语料日志）"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pywebview>=5.0",
+    "PyQt6>=6.6",
+    "PyQt6-WebEngine>=6.6",
+]
+
+# 安装后在 PATH 中生成可执行命令 seekie-rewrite
+# （用户级安装时为 ~/.local/bin/seekie-rewrite）
+[project.scripts]
+seekie-rewrite = "seekie_rewrite.app:main"
+
+[tool.setuptools]
+packages = ["seekie_rewrite"]
+
+[tool.setuptools.package-data]
+seekie_rewrite = [
+    "frontend/*.html",
+    "frontend/*.css",
+    "frontend/*.js",
+    "frontend/vendor/*.js",
+    "assets/logo.png",
+]
+
+# data-files：桌面入口与程序图标（512x512 来自 doc/logo.png）
+# 用户级安装时分别落到 ~/.local/share/applications/ 与
+# ~/.local/share/icons/hicolor/512x512/apps/
+[tool.setuptools.data-files]
+"share/applications" = ["packaging/seekie-rewrite.desktop"]
+"share/icons/hicolor/512x512/apps" = ["packaging/seekie-rewrite.png"]
+"share/pixmaps" = ["packaging/seekie-rewrite.png"]

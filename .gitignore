@@ -1,5 +1,9 @@
 __pycache__/
 *.pyc
-.demo-config/
+.demo-config*/
 .chrome-profile*/
 *.log
+build/
+dist/
+*.egg-info/
+.test-home/

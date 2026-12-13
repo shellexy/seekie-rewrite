@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=seekie-rewrite
+GenericName=LLM重写工具
+Comment=文本润色与智能重写助手
+Exec=seekie-rewrite
+Icon=seekie-rewrite
+Terminal=false
+Categories=Office;Utility;
+Keywords=rewrite;润色;重写;AI;LLM;文本;
+StartupWMClass=seekie-rewrite

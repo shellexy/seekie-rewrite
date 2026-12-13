@@ -1,0 +1,7 @@
+graft seekie_rewrite/frontend
+include seekie_rewrite/assets/logo.png
+include packaging/seekie-rewrite.desktop
+include packaging/seekie-rewrite.png
+include doc/logo.png
+global-exclude *.pyc
+global-exclude __pycache__
