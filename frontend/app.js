@@ -389,6 +389,17 @@ function syncPresetChip() {
   els.presetChip.textContent = name ? `预设： ${name}` : "";
 }
 
+function setSelectByNumber(selectEl, value, fallback) {
+  const target = Number(value);
+  for (const o of selectEl.options) {
+    if (Number.isFinite(target) && Math.abs(parseFloat(o.value) - target) < 1e-9) {
+      selectEl.value = o.value;
+      return;
+    }
+  }
+  selectEl.value = String(fallback);
+}
+
 function buildParamSelects() {
   els.tempSelect.innerHTML = "";
   for (let t = 0; t <= 2.001; t += 0.1) {
@@ -397,22 +408,20 @@ function buildParamSelects() {
     opt.textContent = `温度： ${t.toFixed(1)}`;
     els.tempSelect.appendChild(opt);
   }
-  els.tempSelect.value = escNum(config.default_temp ?? 0.7);
-  if (![...els.tempSelect.options].some((o) => o.value === els.tempSelect.value)) {
-    els.tempSelect.value = "0.7";
-  }
+  setSelectByNumber(els.tempSelect, config.default_temp ?? 1.0, "1.0");
 
   els.topPSelect.innerHTML = "";
-  for (let t = 0.1; t <= 1.001; t += 0.1) {
+  const topPValues = [
+    "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8",
+    "0.85", "0.9", "0.95", "1.0", "1.1", "1.2", "1.3", "1.4", "1.5",
+  ];
+  for (const v of topPValues) {
     const opt = document.createElement("option");
-    opt.value = t.toFixed(1);
-    opt.textContent = `Top_p： ${t.toFixed(1)}`;
+    opt.value = v;
+    opt.textContent = `Top_p： ${v}`;
     els.topPSelect.appendChild(opt);
   }
-  els.topPSelect.value = escNum(config.default_top_p ?? 0.9);
-  if (![...els.topPSelect.options].some((o) => o.value === els.topPSelect.value)) {
-    els.topPSelect.value = "0.9";
-  }
+  setSelectByNumber(els.topPSelect, config.default_top_p ?? 0.9, "0.9");
 }
 
 async function persistConfigNow() {

@@ -101,14 +101,24 @@ def _default_config() -> dict:
         "presets": _default_presets(),
         "selected_provider_id": ollama_id,
         "selected_model": "llama3.1",
-        "default_temp": 0.7,
+        "default_temp": 1.0,
         "default_top_p": 0.9,
+        "config_version": 2,
         "window": {"width": 1440, "height": 860},
     }
 
 
 def _normalize_config(raw: dict) -> dict:
     cfg = _default_config() if not isinstance(raw, dict) else dict(raw)
+    # 一次性迁移 v1 -> v2：默认温度改为 1.0。v1 配置文件没有 config_version，
+    # 首次加载即迁移；迁移后写入的 v2 配置保留用户之后自选的温度值。
+    try:
+        version = int(cfg.get("config_version") or 1)
+    except (TypeError, ValueError):
+        version = 1
+    if version < 2:
+        cfg["default_temp"] = 1.0
+    cfg["config_version"] = 2
     providers = []
     for p in cfg.get("providers") or []:
         if not isinstance(p, dict):

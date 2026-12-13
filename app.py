@@ -60,6 +60,100 @@ def _pick_gui() -> str | None:
         return None  # 交给 pywebview 默认选择
 
 
+def _patch_qt_mouse_selection() -> bool:
+    """绕过 pywebview Qt 后端吞掉鼠标事件的 bug，恢复文本拖选。
+
+    pywebview 的 BrowserView.WebView 重写了 mousePressEvent/mouseMoveEvent
+    只用于无边框窗口拖动，既不调用父类（QWebEngineView）实现，导致左键按下/
+    拖动永远到不了网页引擎，卡片文字无法用鼠标左键选择。补丁保留无边框拖动
+    行为，其余情况转发给父类。重复调用只打一次补丁。
+    """
+    try:
+        from webview.platforms.qt import BrowserView
+    except Exception:
+        return False
+    cls = BrowserView.WebView
+    if getattr(cls, "_seekie_mouse_patched", False):
+        return True
+
+    try:
+        from PyQt6.QtCore import Qt
+
+        left_button = Qt.MouseButton.LeftButton
+    except Exception:
+        try:
+            from PyQt6.QtCore import Qt
+
+            left_button = Qt.LeftButton
+        except Exception:
+            left_button = 1
+
+    def _is_left(btn) -> bool:
+        try:
+            if btn == left_button:
+                return True
+        except Exception:
+            pass
+        try:
+            return int(getattr(btn, "value", btn)) == 1
+        except Exception:
+            return False
+
+    def _buttons_value(event) -> int:
+        try:
+            b = event.buttons()
+            return int(getattr(b, "value", b))
+        except Exception:
+            return 0
+
+    def _parent(self):
+        m = getattr(self, "parent", None)
+        if callable(m):
+            try:
+                return m()
+            except Exception:
+                return None
+        return None
+
+    def mousePressEvent(self, event):
+        try:
+            if _is_left(event.button()):
+                parent = _parent(self)
+                if parent is not None:
+                    self.drag_pos = event.globalPos() - parent.frameGeometry().topLeft()
+        except Exception:
+            pass
+        base = cls.__mro__[1] if len(cls.__mro__) > 1 else object
+        handler = getattr(base, "mousePressEvent", None)
+        if handler is not None:
+            return handler(self, event)
+        return None
+
+    def mouseMoveEvent(self, event):
+        try:
+            parent = _parent(self)
+            if (
+                parent is not None
+                and getattr(parent, "frameless", False)
+                and getattr(parent, "easy_drag", False)
+                and _buttons_value(event) == 1
+            ):
+                parent.move(event.globalPos() - self.drag_pos)
+                return None
+        except Exception:
+            pass
+        base = cls.__mro__[1] if len(cls.__mro__) > 1 else object
+        handler = getattr(base, "mouseMoveEvent", None)
+        if handler is not None:
+            return handler(self, event)
+        return None
+
+    cls.mousePressEvent = mousePressEvent
+    cls.mouseMoveEvent = mouseMoveEvent
+    cls._seekie_mouse_patched = True
+    return True
+
+
 def _bfs_find(root, predicate, max_depth: int = 6):
     """在原生控件树里 BFS 找满足 predicate 的对象（兼容 Qt children() 与 GTK get_children()/get_child()）。"""
     seen: set[int] = set()
@@ -395,6 +489,8 @@ def main() -> None:
         pass
 
     gui = _pick_gui()
+    if gui in (None, "qt"):
+        _patch_qt_mouse_selection()  # 恢复左键拖选文字（见函数注释）
     print(f"seekie-rewrite 使用 GUI 后端：{gui or '（pywebview 默认）'}", flush=True)
     try:
         if gui:

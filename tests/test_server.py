@@ -1,4 +1,6 @@
+import contextlib
 import http.client
+import io
 import json
 import tempfile
 import threading
@@ -231,6 +233,33 @@ class RewriteFlowTest(ServerTestBase):
         self.assertTrue(Path(self.store.config_path).exists())
 
 
+    def test_top_p_above_one_and_temp_one_pass_through(self):
+        status, raw = self.request(
+            "POST", "/api/rewrite",
+            self.rewrite_body("一段正文。\n", temp=1.0, top_p=1.5),
+        )
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(self.mock.requests[-1]["top_p"], 1.5)
+        self.assertEqual(self.mock.requests[-1]["temperature"], 1.0)
+        record = json.loads(Path(self.store.log_path).read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(record["top_p"], 1.5)
+        self.assertEqual(record["temp"], 1.0)
+
+    def test_terminal_debug_output(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            status, raw = self.request("POST", "/api/rewrite", self.rewrite_body("调试输出正文。\n"))
+        self.assertEqual(status, 200, raw)
+        out = buf.getvalue()
+        self.assertIn("seekie-rewrite LLM 请求", out)
+        self.assertIn("模型: mock-model", out)
+        self.assertIn("温度: 0.7", out)
+        self.assertIn("Top_p: 0.9", out)
+        self.assertIn(PRESET + "\n调试输出正文。", out)  # input 全文
+        self.assertIn("【改】调试输出正文。", out)  # 流式 output
+        self.assertIn("输出完成", out)
+
+
 class AbortFlowTest(ServerTestBase):
     def test_stop_aborts_and_writes_no_log(self):
         self.mock.slow_mode = True
@@ -304,6 +333,25 @@ class StoreTest(unittest.TestCase):
             names = [p["name"] for p in cfg["providers"]]
             self.assertIn("本地 Ollama", names)
             self.assertTrue(cfg["presets"])
+            self.assertEqual(cfg["default_temp"], 1.0)
+            self.assertEqual(cfg["config_version"], 2)
+
+    def test_default_temp_migration_only_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = Store(Path(td) / "cfg")
+            # 模拟 v1 老配置：无 config_version，default_temp 0.7
+            v1 = store.load_config()
+            v1.pop("config_version", None)
+            v1["default_temp"] = 0.7
+            store.config_path.write_text(json.dumps(v1), encoding="utf-8")
+            migrated = store.load_config()
+            self.assertEqual(migrated["default_temp"], 1.0)
+            self.assertEqual(migrated["config_version"], 2)
+            # v2 配置保留用户后来自选的温度
+            v2 = migrated
+            v2["default_temp"] = 0.5
+            store.config_path.write_text(json.dumps(v2), encoding="utf-8")
+            self.assertEqual(store.load_config()["default_temp"], 0.5)
 
 
 if __name__ == "__main__":

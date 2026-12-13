@@ -243,6 +243,8 @@ select, input, textarea { font-family: inherit; }
   line-height: 1.75;
   min-height: 20px;
   flex: 1; /* 栏体填满整栏（与邻栏等高），文字下方空白区也归栏体 */
+  user-select: text;
+  -webkit-user-select: text;
 }
 .turn-card.collapsed .pane-body,
 .turn-card.collapsed .diff-body {

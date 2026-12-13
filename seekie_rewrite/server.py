@@ -8,17 +8,28 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock
 
-from .chunking import compose_prompt, estimated_tokens, parse_blocks
+from .chunking import compose_prompt, parse_blocks
 from .llm import Aborted, LLMError, stream_chat
 from .store import Store
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+# 终端调试输出锁：并发任务的请求头/增量片段分次写入，避免单次 write 被撕碎；
+# 不锁整个请求过程（那会把并发串行化）。
+_stdout_lock = Lock()
+
+
+def _term_write(text: str) -> None:
+    with _stdout_lock:
+        sys.stdout.write(text)
+        sys.stdout.flush()
 
 
 class _Job:
@@ -253,7 +264,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             return self._send_json(400, {"error": "温度 / Top_p 参数无效。"})
         temp = min(max(temp, 0.0), 2.0)
-        top_p = min(max(top_p, 0.0), 1.0)
+        top_p = min(max(top_p, 0.0), 1.5)
 
         preset_name = str(body.get("preset_name") or "")
         prompt = body.get("prompt")
@@ -314,19 +325,37 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     content = compose_prompt(prompt, block.text)
 
+                    # 终端调试信息：每次 LLM 请求打印模型/温度/top_p/input，随后流式打印 output
+                    _term_write(
+                        "\n===== seekie-rewrite LLM 请求 ====="
+                        f" job={job.id[:8]} block={idx + 1}/{len(blocks)}\n"
+                        f"模型: {model}\n"
+                        f"温度: {temp}  Top_p: {top_p}\n"
+                        f"预设: {preset_name or '(无)'}\n"
+                        "----- input -----\n"
+                        f"{content}\n"
+                        "----- output (流式) -----\n"
+                    )
+
                     def on_delta(d: str, _idx: int = idx) -> None:
+                        _term_write(d)
                         self._sse_send("delta", {"index": _idx, "kind": "rewrite", "text": d})
 
-                    result = stream_chat(
-                        api_base=str(provider.get("api_base") or ""),
-                        api_key=str(provider.get("api_key") or ""),
-                        model=model,
-                        content=content,
-                        temp=temp,
-                        top_p=top_p,
-                        abort_event=job.abort,
-                        on_delta=on_delta,
-                    )
+                    try:
+                        result = stream_chat(
+                            api_base=str(provider.get("api_base") or ""),
+                            api_key=str(provider.get("api_key") or ""),
+                            model=model,
+                            content=content,
+                            temp=temp,
+                            top_p=top_p,
+                            abort_event=job.abort,
+                            on_delta=on_delta,
+                        )
+                    except (Aborted, LLMError) as e:
+                        _term_write(f"\n[输出中断: {type(e).__name__}: {e}]\n===== LLM 请求结束 =====\n")
+                        raise
+                    _term_write(f"\n[输出完成 共 {len(result)} 字]\n===== LLM 请求结束 =====\n")
                     output_parts.append(result)
                 self._sse_send("block_done", {"index": idx})
 
