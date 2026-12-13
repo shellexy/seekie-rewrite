@@ -299,7 +299,7 @@ function autoGrowInput() {
   const ta = els.inputBox;
   if (!ta) return;
   ta.style.height = "auto";
-  const minH = 94;
+  const minH = 60; // 与 CSS #inputBox min-height 一致（默认高度减少约 1/4）
   const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.38));
   ta.style.height = `${Math.min(Math.max(ta.scrollHeight, minH), maxH)}px`;
 }

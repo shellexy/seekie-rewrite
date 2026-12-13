@@ -171,15 +171,16 @@ select, input, textarea { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 2px 0 12px;
+  padding: 0 0 4px 0; /* 尽量紧凑：标题行下边距收至 4px，把垂直空间留给卡片流 */
+  margin-top: -8px;
   flex-wrap: wrap;
 }
-.main-head h1 { font-size: 19px; margin: 0; font-weight: 700; }
+.main-head h1 { font-size: 16px; margin: 0; font-weight: 700; line-height: 1; }
 .chip {
   background: var(--accent-soft);
   color: var(--accent-text);
   font-size: 12px;
-  padding: 3px 10px;
+  padding: 2px 9px;
   border-radius: 999px;
   font-weight: 600;
 }
@@ -335,7 +336,7 @@ select, input, textarea { font-family: inherit; }
 }
 #inputBox {
   width: 100%;
-  min-height: 94px;
+  min-height: 60px; /* 默认高度由 94px 减少约 1/4，多留一屏卡片可视面积；JS autoGrowInput 的 minH 须同步 */
   resize: none; /* 高度由 JS 按内容自适应（见 autoGrowInput），上限 38vh 后内部滚动 */
   max-height: 38vh;
   border: none;
