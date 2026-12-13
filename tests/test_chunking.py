@@ -22,7 +22,7 @@ class ParseBlocksTest(unittest.TestCase):
         self.assertEqual("".join(b.text for b in blocks), text)
         for b in blocks:
             if b.is_rewrite:
-                self.assertLess(b.estimated_tokens, 512, b.text[:80])
+                self.assertLessEqual(b.estimated_tokens, 550, b.text[:80])
                 self.assertNotEqual(b.text.strip(), "")
         return blocks
 
@@ -94,14 +94,40 @@ class ParseBlocksTest(unittest.TestCase):
             self.assertGreaterEqual(b.estimated_tokens, 490, b.text[:40])
 
     def test_paragraphs_merge_across_blank_lines_to_fill(self):
-        # 空行不再把段落切成小块：多段累加填满，第一块应接近 512
-        para = "这是用于填充测试的段落内容，包含若干句子。" * 25
+        # 空行不再把段落切成小块：按行打包到 200–550 且尽量接近 512
+        para = "这是用于填充测试的段落内容，包含若干句子。" * 17
         text = "\n\n".join([para, para, para]) + "\n"
         blocks = self.assert_invariants(text)
         rewrites = [b for b in blocks if b.is_rewrite]
         self.assertGreaterEqual(len(rewrites), 2)
-        self.assertGreaterEqual(rewrites[0].estimated_tokens, 490)
+        self.assertGreaterEqual(rewrites[0].estimated_tokens, 400)
         self.assertIn("\n\n", rewrites[0].text)  # 段间空行保留在块内
+
+    def test_tail_block_borrows_line_from_previous(self):
+        l1 = "字" * 500 + "\n"  # ~300 token
+        l2 = "文" * 334 + "\n"  # ~200 token
+        l3 = "语" * 100 + "\n"  # ~60 token（打包后尾块）
+        text = l1 + l2 + l3
+        blocks = self.assert_invariants(text)
+        rewrites = [b for b in blocks if b.is_rewrite]
+        self.assertEqual(len(rewrites), 2)
+        self.assertGreaterEqual(rewrites[0].estimated_tokens, 200)
+        self.assertGreaterEqual(rewrites[-1].estimated_tokens, 100)
+        self.assertTrue(rewrites[-1].text.startswith("文"))  # 尾块借到了前一块的最后一行
+
+    def test_short_text_not_rewritten(self):
+        for text in [
+            "短短一句话。\n",
+            "这是一段大约五十个字左右的简短文本，用于测试不足一百token时是否原样返回。\n",
+        ]:
+            blocks = parse_blocks(text)
+            self.assertEqual("".join(b.text for b in blocks), text)
+            self.assertTrue(all(not b.is_rewrite for b in blocks), text)
+        # 长文里不足 100 token 的正文区域同样不重写
+        text = "# 标题\n\n短段。\n\n## 小节\n\n" + "长段内容。" * 30 + "\n"
+        blocks = self.assert_invariants(text)
+        passes = [b.text for b in blocks if not b.is_rewrite]
+        self.assertTrue(any("短段。" in p for p in passes), passes)
 
     def test_decimal_point_not_split(self):
         text = "数值 3.14159 与 2.71828 是近似值。\n" * 30

@@ -13,6 +13,8 @@ from seekie_rewrite.server import make_server
 from seekie_rewrite.store import Store
 
 PRESET = "TESTPRESET商务严谨"
+# 超过 100 token 的长行（短文本按新规则不调用 LLM）
+LONG_TEXT = "这是一段用于测试重写的长文本内容，包含完整句子。" * 15 + "\n"
 
 
 class MockLLMHandler(BaseHTTPRequestHandler):
@@ -133,10 +135,10 @@ class RewriteFlowTest(ServerTestBase):
     def test_full_rewrite_log_and_turn(self):
         text = (
             "# 标题\n\n"
-            "第一段原文，内容比较长，用来测试重写。\n\n"
-            "$$\nx=1\n$$\n\n"
+            + LONG_TEXT
+            + "\n$$\nx=1\n$$\n\n"
             "| A | B |\n| --- | --- |\n| 1 | 2 |\n\n"
-            "最后一段。\n"
+            + LONG_TEXT
         )
         status, raw = self.request("POST", "/api/rewrite", self.rewrite_body(text))
         self.assertEqual(status, 200, raw)
@@ -145,12 +147,12 @@ class RewriteFlowTest(ServerTestBase):
         self.assertIn("done", kinds)
         done = next(d for e, d in events if e == "done")
 
-        # Mock 实际收到的每个请求：预设在前，且块 < 512 token
+        # Mock 实际收到的每个请求：预设在前，且块在 200–550 token 允许范围内
         self.assertGreater(len(self.mock.requests), 0)
         for req in self.mock.requests:
             content = req["messages"][0]["content"]
             self.assertTrue(content.startswith(PRESET + "\n"), content[:50])
-            self.assertLess(estimated_tokens(content[len(PRESET) + 1 :]), 512)
+            self.assertLessEqual(estimated_tokens(content[len(PRESET) + 1 :]), 550)
             self.assertEqual(req["temperature"], 0.7)
             self.assertEqual(req["top_p"], 0.9)
             self.assertTrue(req["stream"])
@@ -233,10 +235,18 @@ class RewriteFlowTest(ServerTestBase):
         self.assertTrue(Path(self.store.config_path).exists())
 
 
+    def test_short_text_returned_as_is_without_llm_call(self):
+        text = "短短一句话。\n"
+        status, raw = self.request("POST", "/api/rewrite", self.rewrite_body(text))
+        self.assertEqual(status, 200, raw)
+        done = next(d for e, d in self.parse_sse(raw) if e == "done")
+        self.assertEqual(done["output"], text)
+        self.assertEqual(self.mock.requests, [])
+
     def test_top_p_above_one_and_temp_one_pass_through(self):
         status, raw = self.request(
             "POST", "/api/rewrite",
-            self.rewrite_body("一段正文。\n", temp=1.0, top_p=1.5),
+            self.rewrite_body(LONG_TEXT, temp=1.0, top_p=1.5),
         )
         self.assertEqual(status, 200, raw)
         self.assertEqual(self.mock.requests[-1]["top_p"], 1.5)
@@ -248,22 +258,22 @@ class RewriteFlowTest(ServerTestBase):
     def test_terminal_debug_output(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            status, raw = self.request("POST", "/api/rewrite", self.rewrite_body("调试输出正文。\n"))
+            status, raw = self.request("POST", "/api/rewrite", self.rewrite_body("调试输出正文第一句。" * 25 + "\n"))
         self.assertEqual(status, 200, raw)
         out = buf.getvalue()
         self.assertIn("seekie-rewrite LLM 请求", out)
         self.assertIn("模型: mock-model", out)
         self.assertIn("温度: 0.7", out)
         self.assertIn("Top_p: 0.9", out)
-        self.assertIn(PRESET + "\n调试输出正文。", out)  # input 全文
-        self.assertIn("【改】调试输出正文。", out)  # 流式 output
+        self.assertIn(PRESET + "\n调试输出正文第一句。", out)  # input 全文
+        self.assertIn("【改】调试输出正文第一句。", out)  # 流式 output
         self.assertIn("输出完成", out)
 
 
 class AbortFlowTest(ServerTestBase):
     def test_stop_aborts_and_writes_no_log(self):
         self.mock.slow_mode = True
-        text = "一段正文用于测试停止功能，生成到一半就停止它。\n"
+        text = "一段正文用于测试停止功能，生成到一半就停止它。" * 15 + "\n"
 
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         body = json.dumps(self.rewrite_body(text), ensure_ascii=False).encode("utf-8")

@@ -5,9 +5,10 @@
   ``estimated_tokens = han_count * 0.6 + non_han_count * 0.3``
 - Markdown 标题、块级/行内公式、图片、表格不参与 LLM 重写，原样透传。
   围栏代码块一并透传（规格允许“按需视作透明结构”）。
-- 每块送往 LLM 的待重写文本估算 token 必须严格 ``< 512``，且尽量填满到接近
-  512（跨段落空行与句子边界累加，装不下时切分下一句补满；仅结构透传元素
-  造成的分段尾块不可避免地偏小）。
+- 切块以**行**为单位打包：每块在 200–550 token 范围内尽量接近 512
+  （不做硬切补满，避免破坏语义；只有单行本身超过 550 时才按句/子句拆分，
+  实在无标点才按字符切）。区域尾块太短时从前一块按行挪行补到 ≥100 token。
+- 待重写文本总量 < 100 token 时整段原样透传、不调用 LLM。
 - 切块必须完整保留原有换行符；拼接全部块必须与原文逐字相等。
 """
 
@@ -16,9 +17,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-# 每块 token 上限（严格小于 512）。以十分之一 token 的整数避免浮点边界误差。
-MAX_BLOCK_TOKENS = 512
-_LIMIT_TENTHS = MAX_BLOCK_TOKENS * 10  # 5120
+# 切块目标token数与允许范围（均以 0.1 token 整数计，避免浮点边界误差）。
+MAX_BLOCK_TOKENS = 550  # 兼容导出的上限（允许范围上限）
+_TARGET_TENTHS = 5120  # 尽量接近的目标 512 token
+_MAX_TENTHS = 5500  # 每块允许最大值 550 token
+_MIN_TENTHS = 2000  # 每块允许最小值 200 token（原子行过大等情况不可避免时例外）
+_MIN_REWRITE_TENTHS = 1000  # 文本不足 100 token 不重写；尾块借行后至少达到此值
 
 _KIND_REWRITE = "rewrite"
 _KIND_PASSTHROUGH = "passthrough"
@@ -278,10 +282,8 @@ def _sentence_split(text: str) -> list[str]:
     return [f for f in frags if f != ""] or [text]
 
 
-# 补满时优先选的自然切点（句末/子句标点、换行、空格）
+# 超长单行按子句切分时的标点
 _CLAUSE_BREAKS = set("，。、；：,.;:！？!?")
-# 自然切点与“硬切到上限”之间允许差多少 token（200 = 20.0 token）
-_TOPUP_TOLERANCE_TENTHS = 200
 
 
 def _prefix_within(text: str, allowance_tenths: int) -> str:
@@ -295,93 +297,114 @@ def _prefix_within(text: str, allowance_tenths: int) -> str:
     return text
 
 
-def _choose_top_up(text: str, allowance_tenths: int) -> str:
-    """从 text 头部切一段不超过 allowance 的前缀补满当前块。
-
-    若前缀内有标点/换行/空格切点且距上限在容差（20 token）内，选最靠后的
-    自然切点；否则按字符硬切到尽量接近上限。
-    """
-    hard = _prefix_within(text, allowance_tenths)
-    if not hard:
-        return hard
-    best = hard
-    total = 0
-    for i, ch in enumerate(hard):
-        total += 6 if _is_han(ch) else 3
-        if (ch in _CLAUSE_BREAKS or ch == "\n" or ch == " ") and (
-            total >= allowance_tenths - _TOPUP_TOLERANCE_TENTHS
-        ):
-            best = hard[: i + 1]
-    return best
+def _clause_split(text: str) -> list[str]:
+    """按子句标点切分（标点留在前一片尾部），拼接等于原文。"""
+    frags: list[str] = []
+    start = 0
+    for i, ch in enumerate(text):
+        if ch in _CLAUSE_BREAKS:
+            frags.append(text[start : i + 1])
+            start = i + 1
+    if start < len(text):
+        frags.append(text[start:])
+    return [f for f in frags if f != ""] or [text]
 
 
-def _text_units(text: str) -> list[str]:
-    """把待重写文本拆成句子单位（空行自成单位），拼接仍等于原文。"""
+def _hard_split_max(text: str, max_tenths: int) -> list[str]:
+    """最后兜底：按字符硬切成每片 <= max_tenths（仅无标点长句才走到这里）。"""
+    out: list[str] = []
+    rest = text
+    while rest:
+        piece = _prefix_within(rest, max_tenths)
+        if not piece:
+            piece = rest[:1]
+        out.append(piece)
+        rest = rest[len(piece) :]
+    return out
+
+
+def _segment_units(text: str) -> list[str]:
+    """按行拆分文本：每行是原子单位；只有单行超过 550 token 时才按句/子句拆，
+    再不行才按字符硬切。返回单位拼接等于原文，且每单位 <= 550 token。"""
     units: list[str] = []
     for line in _split_lines(text):
-        if line.strip() == "":
+        if _tenths(line) <= _MAX_TENTHS:
             units.append(line)
-        else:
-            units.extend(_sentence_split(line))
+            continue
+        for frag in _sentence_split(line):
+            if _tenths(frag) <= _MAX_TENTHS:
+                units.append(frag)
+                continue
+            for clause in _clause_split(frag):
+                if _tenths(clause) <= _MAX_TENTHS:
+                    units.append(clause)
+                else:
+                    units.extend(_hard_split_max(clause, _MAX_TENTHS))
     return units
 
 
 def _chunk_text_segment(text: str) -> list[str]:
-    """把一段待重写文本切成尽量填满的块：每块严格 < 512 token，接近上限。
+    """按行打包：块尽量接近 512 token 且在 200–550 允许范围内产出。
 
-    按句子单位逐个累加（含跨段落的空行单位）；下一单位装不下时切取其前缀
-    补满当前块（优先标点/空白等自然切点），余下部分作为下一块的开头。
-    段内最后一块可以偏小（区域结束不可避免的尾块）。
+    逐行（单位）累加：加入下一行后不超过 550 且更接近 512 时就加入，
+    否则先落盘当前块。区域尾块 < 100 token 时从前一块按行挪单位补到
+    ≥100（前一块挪后至少保留 100，避免产生新的小块）。
     """
-    blocks: list[str] = []
+    packed: list[list[str]] = []
     cur: list[str] = []
     cur_tenths = 0
 
     def flush() -> None:
-        nonlocal cur_tenths
+        nonlocal cur, cur_tenths
         if cur:
-            blocks.append("".join(cur))
-            cur.clear()
+            packed.append(cur)
+            cur = []
             cur_tenths = 0
 
-    for unit in _text_units(text):
-        rest = unit
-        while rest:
-            rt = _tenths(rest)
-            if cur_tenths + rt < _LIMIT_TENTHS:
-                cur.append(rest)
-                cur_tenths += rt
-                break
-            if cur_tenths > 0:
-                allowance = _LIMIT_TENTHS - 1 - cur_tenths
-                if allowance >= 3:
-                    prefix = _choose_top_up(rest, allowance)
-                    if prefix:
-                        cur.append(prefix)
-                        cur_tenths += _tenths(prefix)
-                        rest = rest[len(prefix) :]
-                        flush()
-                        continue
-                flush()
-                continue
-            # 当前块为空且单个单位本身已达上限：切出接近上限的一块
-            prefix = _choose_top_up(rest, _LIMIT_TENTHS - 1)
-            if not prefix:
-                prefix = rest[:1]
-            blocks.append(prefix)
-            rest = rest[len(prefix) :]
-
+    for unit in _segment_units(text):
+        ut = _tenths(unit)
+        if not cur:
+            cur = [unit]
+            cur_tenths = ut
+            continue
+        total = cur_tenths + ut
+        if total <= _MAX_TENTHS and abs(total - _TARGET_TENTHS) <= abs(
+            cur_tenths - _TARGET_TENTHS
+        ):
+            cur.append(unit)
+            cur_tenths = total
+        else:
+            flush()
+            cur = [unit]
+            cur_tenths = ut
     flush()
-    return blocks
+
+    def _toks(units: list[str]) -> int:
+        return sum(_tenths(u) for u in units)
+
+    # 尾块太短：从前一块按行（单位）挪到尾块，直到尾块 ≥ 100 token。
+    while len(packed) >= 2 and _toks(packed[-1]) < _MIN_REWRITE_TENTHS:
+        prev, tail = packed[-2], packed[-1]
+        if len(prev) <= 1:
+            break
+        move = prev[-1]
+        if _toks(prev) - _tenths(move) < _MIN_REWRITE_TENTHS:
+            break
+        prev.pop()
+        tail.insert(0, move)
+
+    return ["".join(units) for units in packed]
 
 
 def parse_blocks(text: str) -> list[Block]:
-    """把原文切成有序块：透传块原样保留，待重写块逐块 < 512 token。
+    """把原文切成有序块：透传块原样保留，待重写块多在 200–550 token 内尽量接近 512。
 
     不变式：``"".join(b.text for b in blocks) == text``。
+    待重写区域不足 100 token 时整段透传、不重写。
     """
     if text == "":
         return []
+    # 整篇不足 100 token 时每个区域都 <100、必然全部透传，即原样返回不重写。
     # 先合并相邻的待重写片段（多行正文合为一段，避免逐行碎切）。
     merged: list[tuple[str, str]] = []
     for kind, seg in _structural_segments(text):
@@ -414,8 +437,10 @@ def parse_blocks(text: str) -> list[Block]:
             while end > start and run[end - 1][0] == _KIND_BLANK:
                 end -= 1
             region = "".join(s for _, s in run[start:end])
-            if region.strip() == "":
-                blocks.append(Block(_KIND_PASSTHROUGH, region))
+            if region.strip() == "" or _tenths(region) < _MIN_REWRITE_TENTHS:
+                # 纯空白或不足 100 token：整段原样返回、不重写
+                if region:
+                    blocks.append(Block(_KIND_PASSTHROUGH, region))
             else:
                 for chunk in _chunk_text_segment(region):
                     if chunk:
