@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>seekie-rewrite</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- 左侧栏 -->
+  <aside id="sidebar">
+    <button id="newSessionBtn" class="new-btn" type="button">+&nbsp; 新建重写</button>
+    <div id="sessionList" class="session-list"></div>
+    <button id="settingsBtn" class="side-bottom" type="button">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+      模型设置
+    </button>
+  </aside>
+
+  <!-- 右侧主工作区 -->
+  <main id="main">
+    <section id="rewriteView" class="view">
+      <header class="main-head">
+        <h1 id="sessionTitle">新会话</h1>
+        <span id="presetChip" class="chip" hidden></span>
+        <span id="streamStatus" class="stream-status"></span>
+      </header>
+
+      <div id="cardFlow" class="card-flow"></div>
+
+      <section class="composer" id="composer">
+        <textarea id="inputBox" placeholder="在此粘贴或输入需要重写的原文（支持多段长文，按 Ctrl+Enter 开始重写）……"></textarea>
+        <div class="control-row">
+          <select id="modelSelect" class="ctl-select" title="选择模型（按服务分组）"></select>
+          <label class="ctl">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 4a2 2 0 0 0-4 0v9.3a4.5 4.5 0 1 0 4 0Z"/></svg>
+            <select id="tempSelect" class="ctl-select" title="温度 (temperature)"></select>
+          </label>
+          <label class="ctl">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.5" fill="currentColor"/></svg>
+            <select id="topPSelect" class="ctl-select" title="Top_p"></select>
+          </label>
+          <label class="ctl">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <select id="presetSelect" class="ctl-select" title="预设提示词"></select>
+          </label>
+          <button id="editPresetBtn" class="ctl-edit" type="button" title="编辑当前预设提示词">编辑预设</button>
+          <span class="spacer"></span>
+          <button id="rewriteBtn" class="primary-btn" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8Z"/><path d="M19 15l.9 3.1L23 19l-3.1.9L19 23l-.9-3.1L15 19l3.1-.9Z"/></svg>
+            <span id="rewriteBtnText">重写</span>
+          </button>
+        </div>
+      </section>
+    </section>
+
+    <!-- 模型设置页 -->
+    <section id="settingsView" class="view" hidden>
+      <header class="main-head">
+        <button id="backBtn" class="ghost-btn" type="button">← 返回重写</button>
+        <h1>模型设置</h1>
+        <span id="savedTip" class="saved-tip"></span>
+      </header>
+      <div class="settings-body">
+        <div class="provider-pane">
+          <div class="pane-title">服务提供商</div>
+          <div id="providerList" class="provider-list"></div>
+          <button id="addProviderBtn" class="add-provider" type="button">+ 添加服务</button>
+        </div>
+        <div class="provider-form" id="providerForm">
+          <label class="field">
+            <span>名称</span>
+            <input id="providerName" type="text" placeholder="如 本地 Ollama、OpenAI、DeepSeek">
+          </label>
+          <label class="field">
+            <span>api_base</span>
+            <input id="providerBase" type="text" placeholder="http://127.0.0.1:11434/v1" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>api_key</span>
+            <span class="key-wrap">
+              <input id="providerKey" type="password" placeholder="本地服务可留空" spellcheck="false" autocomplete="off">
+              <button id="toggleKeyBtn" class="eye-btn" type="button" title="显示/隐藏 api_key">👁</button>
+            </span>
+          </label>
+          <label class="field">
+            <span>模型列表 <small class="hint">（每行一个模型名称）</small></span>
+            <textarea id="providerModels" rows="8" placeholder="每行一个模型名称，例如：&#10;llama3.1&#10;gpt-4o" spellcheck="false"></textarea>
+          </label>
+
+          <div class="preset-editor">
+            <div class="preset-editor-head">
+              <h2>预设提示词</h2>
+              <button id="addPresetBtn" class="ghost-btn small" type="button">+ 添加预设</button>
+            </div>
+            <div id="presetList"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 预设编辑浮层 -->
+<div id="presetModal" class="modal-mask" hidden>
+  <div class="modal-card">
+    <h2>编辑预设提示词</h2>
+    <label class="field"><span>预设名称</span><input id="presetEditName" type="text"></label>
+    <label class="field"><span>提示词</span><textarea id="presetEditPrompt" rows="7"></textarea></label>
+    <div class="modal-actions">
+      <button id="presetCancelBtn" class="ghost-btn" type="button">取消</button>
+      <button id="presetSaveBtn" class="primary-btn" type="button">保存预设</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

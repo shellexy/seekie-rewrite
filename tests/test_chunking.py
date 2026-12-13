@@ -1,0 +1,117 @@
+import unittest
+
+from seekie_rewrite.chunking import estimated_tokens, parse_blocks
+
+
+def passthrough_texts(text):
+    return [b.text for b in parse_blocks(text) if not b.is_rewrite]
+
+
+class TokenEstimateTest(unittest.TestCase):
+    def test_formula(self):
+        self.assertAlmostEqual(estimated_tokens("你好"), 1.2)
+        self.assertAlmostEqual(estimated_tokens("abc"), 0.9)
+        self.assertAlmostEqual(estimated_tokens("你好abc"), 2.1)
+        self.assertAlmostEqual(estimated_tokens("，。\n"), 0.9)
+        self.assertAlmostEqual(estimated_tokens(""), 0.0)
+
+
+class ParseBlocksTest(unittest.TestCase):
+    def assert_invariants(self, text):
+        blocks = parse_blocks(text)
+        self.assertEqual("".join(b.text for b in blocks), text)
+        for b in blocks:
+            if b.is_rewrite:
+                self.assertLess(b.estimated_tokens, 512, b.text[:80])
+                self.assertNotEqual(b.text.strip(), "")
+        return blocks
+
+    def test_headings_formula_image_table_passthrough(self):
+        text = (
+            "# 标题一\n\n"
+            "第一段正文，讲述背景。\n"
+            "## 小节二\n\n"
+            "$$\nE = mc^2\n$$\n\n"
+            "| 名 | 值 |\n| --- | --- |\n| 甲 | 1 |\n\n"
+            "![示意图](http://example.com/a.png)\n\n"
+            "最后一段正文。\n"
+        )
+        blocks = self.assert_invariants(text)
+        passes = [b.text for b in blocks if not b.is_rewrite]
+        self.assertIn("# 标题一\n", passes)
+        self.assertIn("## 小节二\n", passes)
+        self.assertIn("$$\nE = mc^2\n$$\n", passes)
+        self.assertIn("| 名 | 值 |\n| --- | --- |\n| 甲 | 1 |\n", passes)
+        self.assertIn("![示意图](http://example.com/a.png)\n", passes)
+
+    def test_setext_heading(self):
+        text = "小节标题\n===\n正文第一句。\n"
+        self.assert_invariants(text)
+        self.assertIn("小节标题\n===\n", passthrough_texts(text))
+
+    def test_table_without_leading_pipe(self):
+        text = "名 | 值\n--- | ---\n甲 | 1\n正文。\n"
+        self.assert_invariants(text)
+        self.assertIn("名 | 值\n--- | ---\n甲 | 1\n", passthrough_texts(text))
+
+    def test_inline_formula_and_image(self):
+        text = "公式 $E=mc^2$ 很重要，图片 ![a](http://x/y.png) 在此。\n第二行。\n"
+        self.assert_invariants(text)
+        passes = passthrough_texts(text)
+        self.assertTrue(any("$E=mc^2$" in p for p in passes), passes)
+        self.assertTrue(any("![a](http://x/y.png)" in p for p in passes), passes)
+
+    def test_crlf_preserved(self):
+        text = "第一行\r\n第二行\r\n第三行\r\n"
+        blocks = self.assert_invariants(text)
+        self.assertIn("\r\n", "".join(b.text for b in blocks))
+
+    def test_blank_lines_preserved_between_paragraphs(self):
+        text = "段落一。\n\n\n段落二。\n\n段落三。\n"
+        self.assert_invariants(text)
+
+    def test_code_fence_passthrough(self):
+        text = "前文。\n\n```python\nprint('hi')\n```\n\n后文。\n"
+        self.assert_invariants(text)
+        self.assertTrue(any("```python" in p for p in passthrough_texts(text)))
+
+    def test_oversize_single_line_no_punctuation_hard_split(self):
+        text = "字" * 3000 + "\n下一行。\n"
+        blocks = self.assert_invariants(text)
+        rewrites = [b for b in blocks if b.is_rewrite]
+        self.assertGreater(len(rewrites), 3)
+
+    def test_oversize_line_splits_at_sentence_boundaries(self):
+        sentence = "这是一个用于测试切块边界的完整句子，内容长度适中。"
+        text = (sentence * 120) + "\n"
+        blocks = self.assert_invariants(text)
+        rewrites = [b.text for b in blocks if b.is_rewrite]
+        self.assertGreater(len(rewrites), 2)
+        for chunk in rewrites[:-1]:
+            self.assertTrue(chunk.endswith("。"), chunk[-20:])
+
+    def test_decimal_point_not_split(self):
+        text = "数值 3.14159 与 2.71828 是近似值。\n" * 30
+        self.assert_invariants(text)
+
+    def test_30k_mixed_text(self):
+        para = "随着人工智能技术的快速发展，越来越多的企业开始尝试将大语言模型融入日常业务流程。" * 3
+        parts = ["# 长文标题\n\n"]
+        for i in range(260):
+            parts.append(f"## 第{i}节\n\n{para}\n\n")
+            if i % 10 == 0:
+                parts.append("$$\n\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}\n$$\n\n")
+                parts.append("| 列A | 列B |\n| --- | --- |\n| 1 | 2 |\n\n")
+                parts.append("![配图](https://example.com/x.png)\n\n")
+        text = "".join(parts)
+        self.assertGreaterEqual(len(text), 30000)
+        blocks = self.assert_invariants(text)
+        passes = "".join(b.text for b in blocks if not b.is_rewrite)
+        self.assertIn("# 长文标题\n", passes)
+        self.assertIn("\\sum_{i=1}^{n} i", passes)
+        self.assertIn("| 列A | 列B |\n| --- | --- |\n| 1 | 2 |\n", passes)
+        self.assertIn("![配图](https://example.com/x.png)\n", passes)
+
+
+if __name__ == "__main__":
+    unittest.main()

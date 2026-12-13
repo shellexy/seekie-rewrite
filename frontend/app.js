@@ -1,0 +1,1102 @@
+/* seekie-rewrite 前端：原生 JS 无构建，调用同源本地服务（HTTP + SSE）。 */
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  sessionList: $("sessionList"),
+  newSessionBtn: $("newSessionBtn"),
+  settingsBtn: $("settingsBtn"),
+  rewriteView: $("rewriteView"),
+  settingsView: $("settingsView"),
+  backBtn: $("backBtn"),
+  sessionTitle: $("sessionTitle"),
+  presetChip: $("presetChip"),
+  streamStatus: $("streamStatus"),
+  cardFlow: $("cardFlow"),
+  composer: $("composer"),
+  inputBox: $("inputBox"),
+  modelSelect: $("modelSelect"),
+  tempSelect: $("tempSelect"),
+  topPSelect: $("topPSelect"),
+  presetSelect: $("presetSelect"),
+  editPresetBtn: $("editPresetBtn"),
+  rewriteBtn: $("rewriteBtn"),
+  rewriteBtnText: $("rewriteBtnText"),
+  providerList: $("providerList"),
+  addProviderBtn: $("addProviderBtn"),
+  providerName: $("providerName"),
+  providerBase: $("providerBase"),
+  providerKey: $("providerKey"),
+  toggleKeyBtn: $("toggleKeyBtn"),
+  providerModels: $("providerModels"),
+  savedTip: $("savedTip"),
+  presetList: $("presetList"),
+  addPresetBtn: $("addPresetBtn"),
+  presetModal: $("presetModal"),
+  presetEditName: $("presetEditName"),
+  presetEditPrompt: $("presetEditPrompt"),
+  presetSaveBtn: $("presetSaveBtn"),
+  presetCancelBtn: $("presetCancelBtn"),
+  toast: $("toast"),
+};
+
+let config = null;
+let sessions = [];
+let currentSessionId = null;
+let currentTurns = [];
+let generating = false;
+let stopRequested = false;
+let abortCtrl = null;
+let currentJobId = null;
+let settingsProviderId = null;
+let saveTimer = null;
+let toastTimer = null;
+
+const MODEL_SEP = "\u0001";
+
+/* ---------------- 基础工具 ---------------- */
+
+function toast(msg) {
+  els.toast.textContent = msg;
+  els.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { els.toast.hidden = true; }, 2600);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `请求失败（HTTP ${res.status}）`);
+  return data;
+}
+
+function escNum(x) {
+  const n = Number(x);
+  return Number.isFinite(n) ? String(parseFloat(n.toFixed(2))) : String(x);
+}
+
+function parseDate(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function fmtDateTime(iso) {
+  const d = parseDate(iso);
+  if (!d) return "";
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const now = new Date();
+  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
+}
+
+function fmtElapsed(ms) {
+  if (ms == null || Number.isNaN(Number(ms))) return "";
+  return ` · 用时 ${(Number(ms) / 1000).toFixed(1)} 秒`;
+}
+
+function genId(prefix) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+/* ---------------- 配置与参数控件 ---------------- */
+
+function modelValue(providerId, model) {
+  return providerId + MODEL_SEP + model;
+}
+
+function parseModelValue(v) {
+  if (!v || !v.includes(MODEL_SEP)) return null;
+  const [providerId, model] = v.split(MODEL_SEP);
+  return { providerId, model };
+}
+
+function rebuildModelSelect() {
+  const prev = els.modelSelect.value;
+  const sel = parseModelValue(prev) || {
+    providerId: config && config.selected_provider_id,
+    model: config && config.selected_model,
+  };
+  els.modelSelect.innerHTML = "";
+  let hasAny = false;
+  let found = false;
+  for (const p of config.providers || []) {
+    const group = document.createElement("optgroup");
+    group.label = p.name || "服务";
+    const models = p.models || [];
+    if (!models.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "（未配置模型）";
+      opt.disabled = true;
+      group.appendChild(opt);
+    }
+    for (const m of models) {
+      hasAny = true;
+      const opt = document.createElement("option");
+      opt.value = modelValue(p.id, m);
+      opt.textContent = m;
+      if (sel && sel.providerId === p.id && sel.model === m) found = true;
+      group.appendChild(opt);
+    }
+    els.modelSelect.appendChild(group);
+  }
+  if (!hasAny) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "（请先在模型设置中添加模型）";
+    opt.disabled = true;
+    els.modelSelect.prepend(opt);
+    return;
+  }
+  if (found) els.modelSelect.value = modelValue(sel.providerId, sel.model);
+}
+
+function rebuildPresetSelect() {
+  const idx = els.presetSelect.selectedIndex;
+  els.presetSelect.innerHTML = "";
+  (config.presets || []).forEach((p, i) => {
+    const opt = document.createElement("option");
+    opt.value = String(i);
+    opt.textContent = p.name;
+    els.presetSelect.appendChild(opt);
+  });
+  if (idx >= 0 && idx < (config.presets || []).length) els.presetSelect.selectedIndex = idx;
+  syncPresetChip();
+}
+
+function selectedPreset() {
+  const presets = config.presets || [];
+  const i = Number(els.presetSelect.value || 0);
+  return presets[i] || presets[0] || { name: "", prompt: "" };
+}
+
+function presetOfTurn(turn) {
+  if (!turn.prompt) return "";
+  const hit = (config.presets || []).find((p) => p.prompt === turn.prompt);
+  return hit ? hit.name : "";
+}
+
+function syncPresetChip() {
+  const sess = sessions.find((s) => s.id === currentSessionId);
+  const name = (sess && sess.preset_name) || selectedPreset().name;
+  els.presetChip.hidden = !name;
+  els.presetChip.textContent = name ? `预设： ${name}` : "";
+}
+
+function buildParamSelects() {
+  els.tempSelect.innerHTML = "";
+  for (let t = 0; t <= 2.001; t += 0.1) {
+    const opt = document.createElement("option");
+    opt.value = t.toFixed(1);
+    opt.textContent = `温度： ${t.toFixed(1)}`;
+    els.tempSelect.appendChild(opt);
+  }
+  els.tempSelect.value = escNum(config.default_temp ?? 0.7);
+  if (![...els.tempSelect.options].some((o) => o.value === els.tempSelect.value)) {
+    els.tempSelect.value = "0.7";
+  }
+
+  els.topPSelect.innerHTML = "";
+  for (let t = 0.1; t <= 1.001; t += 0.1) {
+    const opt = document.createElement("option");
+    opt.value = t.toFixed(1);
+    opt.textContent = `Top_p： ${t.toFixed(1)}`;
+    els.topPSelect.appendChild(opt);
+  }
+  els.topPSelect.value = escNum(config.default_top_p ?? 0.9);
+  if (![...els.topPSelect.options].some((o) => o.value === els.topPSelect.value)) {
+    els.topPSelect.value = "0.9";
+  }
+}
+
+async function persistConfigNow() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  const saved = await api("/api/config", { method: "PUT", body: JSON.stringify(config) });
+  config = saved;
+  const d = new Date();
+  els.savedTip.textContent = `已保存 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+  rebuildModelSelect();
+  rebuildPresetSelect();
+  return saved;
+}
+
+function persistConfigDebounced() {
+  els.savedTip.textContent = "保存中…";
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    persistConfigNow().catch((e) => { els.savedTip.textContent = ""; toast(`保存配置失败：${e.message}`); });
+  }, 450);
+}
+
+/* ---------------- 会话列表 ---------------- */
+
+function closeSessionMenus() {
+  document.querySelectorAll(".session-menu").forEach((m) => m.remove());
+}
+
+async function refreshSessions() {
+  const data = await api("/api/sessions");
+  sessions = data.sessions || [];
+  renderSessions();
+}
+
+function renderSessions() {
+  els.sessionList.innerHTML = "";
+  for (const s of sessions) {
+    const item = el("div", "session-item" + (s.id === currentSessionId ? " active" : ""));
+    item.dataset.sessionId = s.id;
+
+    const titleEl = el("div", "s-title", s.title || "新会话");
+    titleEl.title = s.title || "";
+    const preview = el("div", "s-preview", s.preview ? `重写： ${s.preview}` : "暂无重写记录");
+    const time = el("div", "s-time", fmtDateTime(s.updated_at));
+    item.append(titleEl, preview, time);
+
+    const menuBtn = el("button", "s-menu-btn", "⋯");
+    menuBtn.type = "button";
+    menuBtn.title = "会话操作";
+    menuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const already = item.querySelector(".session-menu");
+      closeSessionMenus();
+      if (already) return;
+      const menu = el("div", "session-menu");
+      const renameBtn = el("button", "", "重命名");
+      const delBtn = el("button", "danger", "删除会话");
+      renameBtn.addEventListener("click", () => { closeSessionMenus(); startRename(item, s, titleEl); });
+      delBtn.addEventListener("click", async () => {
+        closeSessionMenus();
+        if (!confirm(`确定删除会话「${s.title || "新会话"}」？该会话的卡片将不再显示（log.jsonl 历史语料不会被删除）。`)) return;
+        try {
+          await api(`/api/sessions/${s.id}`, { method: "DELETE" });
+          await refreshSessions();
+          if (currentSessionId === s.id) {
+            if (sessions.length) await selectSession(sessions[0].id);
+            else await createAndSelectSession();
+          }
+        } catch (err) { toast(`删除会话失败：${err.message}`); }
+      });
+      menu.append(renameBtn, delBtn);
+      item.appendChild(menu);
+    });
+    item.appendChild(menuBtn);
+
+    item.addEventListener("click", (e) => {
+      if (e.target.closest(".session-menu") || e.target.closest(".rename-input") || e.target.closest(".s-menu-btn")) return;
+      selectSession(s.id).catch((err) => toast(err.message));
+    });
+    els.sessionList.appendChild(item);
+  }
+}
+
+function startRename(item, session, titleEl) {
+  if (item.querySelector(".rename-input")) return;
+  const input = el("input", "rename-input");
+  input.value = session.title || "";
+  titleEl.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const commit = async (save) => {
+    if (done) return;
+    done = true;
+    if (save) {
+      const name = input.value.trim();
+      if (name && name !== session.title) {
+        try {
+          await api(`/api/sessions/${session.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ title: name }),
+          });
+          await refreshSessions();
+          syncHeader();
+          return;
+        } catch (err) { toast(`重命名失败：${err.message}`); }
+      }
+    }
+    renderSessions();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") commit(true);
+    else if (e.key === "Escape") commit(false);
+    e.stopPropagation();
+  });
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("blur", () => commit(true));
+}
+
+function syncHeader() {
+  const sess = sessions.find((s) => s.id === currentSessionId);
+  els.sessionTitle.textContent = sess ? sess.title || "新会话" : "新会话";
+  syncPresetChip();
+}
+
+async function createAndSelectSession() {
+  const sess = await api("/api/sessions", {
+    method: "POST",
+    body: JSON.stringify({ title: "新会话", preset_name: selectedPreset().name }),
+  });
+  sessions.unshift(sess);
+  await selectSession(sess.id);
+  await refreshSessions();
+  els.inputBox.focus();
+  return sess;
+}
+
+async function selectSession(id) {
+  if (generating && id !== currentSessionId) {
+    toast("正在生成中，请先点击「停止」再切换会话。");
+    return;
+  }
+  currentSessionId = id;
+  showRewriteView();
+  // 若该会话存有预设名且下拉中存在，同步到预设选择
+  const sess = sessions.find((s) => s.id === id);
+  if (sess && sess.preset_name) {
+    const idx = (config.presets || []).findIndex((p) => p.name === sess.preset_name);
+    if (idx >= 0) els.presetSelect.selectedIndex = idx;
+  }
+  renderSessions();
+  syncHeader();
+  await loadTurns();
+}
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".session-item")) closeSessionMenus();
+});
+
+/* ---------------- 轮次卡片 ---------------- */
+
+function actionButton(label, onClick, danger = false) {
+  const b = el("button", "action-btn" + (danger ? " danger" : ""), label);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function makePane(title, bodyText) {
+  const pane = el("div", "pane");
+  const head = el("div", "pane-head");
+  head.appendChild(el("span", "pane-title", title));
+  const expandBtn = el("button", "expand-btn", "展开");
+  expandBtn.type = "button";
+  head.appendChild(expandBtn);
+  const body = el("div", "pane-body");
+  if (bodyText != null) body.textContent = bodyText;
+  pane.append(head, body);
+  return { pane, body, expandBtn };
+}
+
+function wireExpand(card, btn) {
+  btn.addEventListener("click", () => {
+    const on = card.classList.toggle("expanded-all");
+    card.querySelectorAll(".expand-btn").forEach((b) => { b.textContent = on ? "收起" : "展开"; });
+  });
+}
+
+function renderTurns() {
+  els.cardFlow.innerHTML = "";
+  if (!currentTurns.length) {
+    const empty = el("div", "empty-state");
+    empty.innerHTML = `<div class="big">尚无重写记录</div>在下方粘贴或输入需要重写的原文（支持多段长文），<br>按 Ctrl+Enter（或点击「重写」）开始。`;
+    els.cardFlow.appendChild(empty);
+    return;
+  }
+  for (const turn of currentTurns) els.cardFlow.appendChild(renderTurnCard(turn));
+}
+
+function renderTurnCard(turn) {
+  const card = el("article", "turn-card");
+  card.dataset.turnId = turn.id;
+
+  const presetName = presetOfTurn(turn);
+  const metaText =
+    `${turn.model || ""} · 温度： ${escNum(turn.temp)} · Top_p： ${escNum(turn.top_p)}` +
+    (presetName ? ` · 预设： ${presetName}` : "") +
+    ` · ${fmtDateTime(turn.created_at)}` + fmtElapsed(turn.elapsed_ms);
+  card.appendChild(el("div", "turn-meta", metaText));
+
+  const left = makePane("原文", turn.raw_input);
+  const right = makePane("重写结果", turn.output);
+  wireExpand(card, left.expandBtn);
+  wireExpand(card, right.expandBtn);
+  const content = el("div", "turn-content", null);
+  content.append(left.pane, right.pane);
+
+  // Diff 容器（默认隐藏）
+  const diffWrap = el("div", "diff-wrap");
+  diffWrap.hidden = true;
+  const stats = el("div", "diff-stats");
+  const statsText = el("span", "", "正在计算差异…");
+  statsText.className = "diff-loading";
+  const segmented = el("div", "segmented");
+  const splitBtn = el("button", "active", "左右分栏对比");
+  const inlineBtn = el("button", "", "单栏混合对比");
+  segmented.append(splitBtn, inlineBtn);
+  stats.append(statsText, segmented);
+  const diffColumns = el("div", "diff-columns");
+  diffWrap.append(stats, diffColumns);
+
+  card.append(content, diffWrap);
+
+  let diffMode = "off"; // off | split | inline
+  let diffData = null; // {segments, added, deleted}
+
+  function renderDiff() {
+    if (!diffData) return;
+    statsText.className = "";
+    statsText.innerHTML = "";
+    const add = el("span", "stat-add", `新增 ${diffData.added} 字（绿色）`);
+    const del = el("span", "stat-del", `删减 ${diffData.deleted} 字（红色）`);
+    statsText.append(add, document.createTextNode(" · "), del);
+    splitBtn.classList.toggle("active", diffMode === "split");
+    inlineBtn.classList.toggle("active", diffMode === "inline");
+
+    diffColumns.innerHTML = "";
+    diffColumns.classList.toggle("single", diffMode === "inline");
+    if (diffMode === "split") {
+      diffColumns.append(
+        makeDiffPane("原文", diffData.segments, true, false).pane,
+        makeDiffPane("重写后文字", diffData.segments, false, true).pane,
+      );
+    } else {
+      diffColumns.appendChild(makeDiffPane("对比", diffData.segments, true, true).pane);
+    }
+    diffColumns.querySelectorAll(".expand-btn").forEach((b) => wireExpand(card, b));
+    card.querySelectorAll(".expand-btn").forEach((b) => { b.textContent = card.classList.contains("expanded-all") ? "收起" : "展开"; });
+  }
+
+  async function toggleDiff() {
+    if (diffMode !== "off") {
+      diffMode = "off";
+      diffWrap.hidden = true;
+      content.hidden = false;
+      diffBtn.textContent = "对比差异";
+      return;
+    }
+    diffMode = "split";
+    diffWrap.hidden = false;
+    content.hidden = true;
+    diffBtn.textContent = "退出对比";
+    if (!diffData) {
+      statsText.className = "diff-loading";
+      statsText.textContent = "正在计算差异…";
+      try {
+        diffData = await computeDiff(turn.raw_input, turn.output);
+      } catch (err) {
+        toast(`差异计算失败：${err.message}`);
+        diffMode = "off";
+        diffWrap.hidden = true;
+        content.hidden = false;
+        diffBtn.textContent = "对比差异";
+        return;
+      }
+    }
+    renderDiff();
+  }
+
+  splitBtn.addEventListener("click", () => { diffMode = "split"; renderDiff(); });
+  inlineBtn.addEventListener("click", () => { diffMode = "inline"; renderDiff(); });
+
+  const actions = el("div", "turn-actions");
+  const diffBtn = actionButton("对比差异", toggleDiff);
+  actions.append(
+    actionButton("⧉ 复制结果", async () => {
+      try {
+        await navigator.clipboard.writeText(turn.output);
+        toast("已复制重写结果");
+      } catch {
+        const ta = el("textarea");
+        ta.value = turn.output;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        toast("已复制重写结果");
+      }
+    }),
+    actionButton("↻ 重新生成", () => regenerateTurn(turn)),
+    diffBtn,
+    actionButton("✦ 继续润色", () => {
+      els.inputBox.value = turn.output;
+      els.inputBox.focus();
+      els.composer.scrollIntoView({ behavior: "smooth", block: "end" });
+      toast("已将重写结果填入输入框，可继续润色");
+    }),
+    actionButton("🗑 删除", async () => {
+      if (!confirm("确定删除该轮重写记录？log.jsonl 中的历史语料不会被删除。")) return;
+      try {
+        await api(`/api/turns/${turn.id}`, { method: "DELETE" });
+        await loadTurns();
+        await refreshSessions();
+        syncHeader();
+      } catch (err) { toast(`删除失败：${err.message}`); }
+    }, true),
+  );
+  card.appendChild(actions);
+  return card;
+}
+
+function makeDiffPane(title, segments, showDel, showIns) {
+  const pane = el("div", "pane");
+  const head = el("div", "pane-head");
+  head.appendChild(el("span", "pane-title", title));
+  const expandBtn = el("button", "expand-btn", "展开");
+  expandBtn.type = "button";
+  head.appendChild(expandBtn);
+  const body = el("div", "diff-body");
+  const frag = document.createDocumentFragment();
+  for (const [op, text] of segments) {
+    if (op === 0) frag.appendChild(document.createTextNode(text));
+    else if (op === -1 && showDel) {
+      const s = el("span", "diff-del", text);
+      frag.appendChild(s);
+    } else if (op === 1 && showIns) {
+      const s = el("span", "diff-ins", text);
+      frag.appendChild(s);
+    }
+  }
+  body.appendChild(frag);
+  pane.append(head, body);
+  return { pane, body };
+}
+
+/* ---------------- Diff Web Worker ---------------- */
+
+let diffWorker = null;
+let diffSeq = 0;
+const diffPending = new Map();
+
+function computeDiff(oldText, newText) {
+  if (!diffWorker) {
+    diffWorker = new Worker("diff-worker.js");
+    diffWorker.onmessage = (e) => {
+      const { id, segments, added, deleted, error } = e.data || {};
+      const pending = diffPending.get(id);
+      if (!pending) return;
+      diffPending.delete(id);
+      if (error) pending.reject(new Error(error));
+      else pending.resolve({ segments, added, deleted });
+    };
+    diffWorker.onerror = (e) => {
+      for (const p of diffPending.values()) p.reject(new Error(e.message || "Worker 错误"));
+      diffPending.clear();
+      diffWorker = null;
+    };
+  }
+  const id = ++diffSeq;
+  return new Promise((resolve, reject) => {
+    diffPending.set(id, { resolve, reject });
+    diffWorker.postMessage({ id, oldText, newText });
+  });
+}
+
+/* ---------------- 流式重写 ---------------- */
+
+async function loadTurns() {
+  if (!currentSessionId) { currentTurns = []; renderTurns(); return; }
+  const data = await api(`/api/sessions/${currentSessionId}/turns`);
+  currentTurns = data.turns || [];
+  renderTurns();
+}
+
+function setGeneratingUI(on) {
+  generating = on;
+  els.rewriteBtn.classList.toggle("stopping", on);
+  els.rewriteBtnText.textContent = on ? "停止" : "重写";
+  for (const s of [els.modelSelect, els.tempSelect, els.topPSelect, els.presetSelect]) s.disabled = on;
+  els.editPresetBtn.disabled = on;
+  els.inputBox.disabled = on;
+  if (!on) els.streamStatus.textContent = "";
+}
+
+function findSelectionForModel(model) {
+  for (const p of config.providers || []) {
+    if ((p.models || []).includes(model)) return { providerId: p.id, model };
+  }
+  return null;
+}
+
+function regenerateTurn(turn) {
+  if (generating) { toast("正在生成中，请先停止。"); return; }
+  const selection = findSelectionForModel(turn.model);
+  if (!selection) {
+    toast(`该轮模型「${turn.model}」已不在模型设置中，请先添加该模型或改用当前模型重写。`);
+    return;
+  }
+  const preset = (config.presets || []).find((p) => p.prompt === turn.prompt)
+    || { name: presetOfTurn(turn) || "预设", prompt: turn.prompt || "" };
+  startRewrite({
+    text: turn.raw_input,
+    selection,
+    temp: turn.temp,
+    topP: turn.top_p,
+    preset,
+    fromComposer: false,
+  });
+}
+
+async function startRewrite(opts = {}) {
+  if (generating) return;
+  const text = opts.text != null ? opts.text : els.inputBox.value;
+  if (!text || !text.trim()) { toast("请先粘贴或输入需要重写的原文。"); els.inputBox.focus(); return; }
+
+  const selection = opts.selection || parseModelValue(els.modelSelect.value);
+  if (!selection || !selection.model) {
+    toast("未选择模型：请先打开「模型设置」添加服务与模型列表。");
+    return;
+  }
+  const preset = opts.preset || selectedPreset();
+  const temp = opts.temp != null ? Number(opts.temp) : parseFloat(els.tempSelect.value);
+  const topP = opts.topP != null ? Number(opts.topP) : parseFloat(els.topPSelect.value);
+  const fromComposer = opts.fromComposer !== false && opts.text == null;
+
+  if (!currentSessionId) await createAndSelectSession();
+
+  stopRequested = false;
+  abortCtrl = new AbortController();
+  currentJobId = null;
+  setGeneratingUI(true);
+
+  // 临时流式卡片
+  const tempCard = renderStreamingCard(text, selection.model, temp, topP, preset.name);
+  els.cardFlow.appendChild(tempCard.card);
+  tempCard.card.scrollIntoView({ behavior: "smooth", block: "end" });
+
+  let pending = "";
+  const flushTimer = setInterval(() => {
+    if (pending) {
+      tempCard.outNode.appendData(pending);
+      pending = "";
+      maybeScrollBottom();
+    }
+  }, 100);
+  function flushNow() {
+    if (pending) { tempCard.outNode.appendData(pending); pending = ""; }
+  }
+  function maybeScrollBottom() {
+    const flow = els.cardFlow;
+    if (flow.scrollHeight - flow.scrollTop - flow.clientHeight < 220) {
+      flow.scrollTop = flow.scrollHeight;
+    }
+  }
+
+  let doneData = null;
+  let streamError = null;
+  try {
+    const resp = await fetch("/api/rewrite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        session_id: currentSessionId,
+        text,
+        model: selection.model,
+        provider_id: selection.providerId,
+        temp,
+        top_p: topP,
+        preset_name: preset.name || "",
+        prompt: preset.prompt || "",
+      }),
+      signal: abortCtrl.signal,
+    });
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      throw new Error(data.error || `重写请求失败（HTTP ${resp.status}）`);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buf = "";
+    let streamFinished = false;
+    for (;;) {
+      if (streamFinished) break;
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let sep;
+      while ((sep = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, sep);
+        buf = buf.slice(sep + 2);
+        const parsed = parseSseBlock(block);
+        if (!parsed) continue;
+        const { event, data } = parsed;
+        if (event === "meta") {
+          currentJobId = data.job_id;
+          tempCard.status.textContent = ` · 生成中（共 ${data.total_blocks} 块）`;
+          els.streamStatus.textContent = `正在重写（共 ${data.total_blocks} 块）…`;
+        } else if (event === "block_start") {
+          if (data.kind === "rewrite") {
+            const s = `正在重写第 ${data.index + 1}/${data.total} 块…`;
+            tempCard.status.textContent = ` · 生成中（第 ${data.index + 1}/${data.total} 块）`;
+            els.streamStatus.textContent = s;
+          }
+        } else if (event === "delta") {
+          pending += data.text || "";
+        } else if (event === "block_done") {
+          flushNow();
+        } else if (event === "done") {
+          doneData = data;
+          streamFinished = true;
+        } else if (event === "error") {
+          throw new Error(data.message || "生成失败");
+        } else if (event === "aborted") {
+          throw Object.assign(new Error("生成已停止"), { __aborted: true });
+        }
+      }
+    }
+    flushNow();
+    if (!doneData) throw new Error("连接中断，未收到完整的生成结果。");
+  } catch (err) {
+    streamError = err;
+  } finally {
+    clearInterval(flushTimer);
+    flushNow();
+  }
+
+  const wasStopped = stopRequested || (streamError && (streamError.__aborted || streamError.name === "AbortError"));
+  setGeneratingUI(false);
+  abortCtrl = null;
+  currentJobId = null;
+  stopRequested = false;
+
+  if (streamError || !doneData) {
+    tempCard.card.remove();
+    if (wasStopped) toast("已停止生成，未保存该轮记录。");
+    else toast(`重写失败：${streamError ? streamError.message : "未知错误"}`);
+    return;
+  }
+
+  // 成功：用服务端落盘的真实记录替换临时卡片
+  if (doneData.session_id) currentSessionId = doneData.session_id;
+  await refreshSessions().catch(() => {});
+  await loadTurns().catch(() => {});
+  syncHeader();
+  els.cardFlow.scrollTop = els.cardFlow.scrollHeight;
+  if (fromComposer) els.inputBox.value = "";
+  els.inputBox.focus();
+}
+
+function renderStreamingCard(rawText, model, temp, topP, presetName) {
+  const card = el("article", "turn-card streaming");
+  const meta = el("div", "turn-meta");
+  meta.textContent = `${model} · 温度： ${escNum(temp)} · Top_p： ${escNum(topP)}` +
+    (presetName ? ` · 预设： ${presetName}` : "");
+  const status = el("span", "gen-status", " · 生成中…");
+  meta.appendChild(status);
+
+  const left = makePane("原文", rawText);
+  const right = makePane("重写结果", null);
+  right.body.classList.add("stream-cursor");
+  const outNode = document.createTextNode("");
+  right.body.appendChild(outNode);
+  wireExpand(card, left.expandBtn);
+  wireExpand(card, right.expandBtn);
+  const content = el("div", "turn-content");
+  content.append(left.pane, right.pane);
+  card.append(meta, content);
+  return { card, outNode, status };
+}
+
+function parseSseBlock(block) {
+  let event = "message";
+  let dataStr = "";
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+  }
+  if (!dataStr) return null;
+  try {
+    return { event, data: JSON.parse(dataStr) };
+  } catch {
+    return null;
+  }
+}
+
+async function stopGeneration() {
+  stopRequested = true;
+  if (currentJobId) {
+    try {
+      await fetch(`/api/jobs/${currentJobId}/stop`, { method: "POST", keepalive: true });
+    } catch { /* 本地 abort 兜底 */ }
+  }
+  if (abortCtrl) abortCtrl.abort();
+}
+
+/* ---------------- 视图切换 ---------------- */
+
+function showSettingsView() {
+  els.rewriteView.hidden = true;
+  els.settingsView.hidden = false;
+  els.settingsBtn.classList.add("active");
+}
+
+function showRewriteView() {
+  els.settingsView.hidden = true;
+  els.rewriteView.hidden = false;
+  els.settingsBtn.classList.remove("active");
+}
+
+/* ---------------- 模型设置页 ---------------- */
+
+function selectedProvider() {
+  return (config.providers || []).find((p) => p.id === settingsProviderId)
+    || (config.providers || [])[0]
+    || null;
+}
+
+function renderProviders() {
+  els.providerList.innerHTML = "";
+  for (const p of config.providers || []) {
+    const item = el("div", "provider-item" + (p.id === settingsProviderId ? " active" : ""));
+    const name = el("div", "p-name", p.name || "未命名服务");
+    const base = el("div", "p-base", p.api_base || "（未填写 api_base）");
+    const del = el("button", "p-del", "✕");
+    del.type = "button";
+    del.title = "删除服务";
+    del.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if ((config.providers || []).length <= 1) { toast("至少保留一个服务。"); return; }
+      if (!confirm(`确定删除服务「${p.name}」？`)) return;
+      config.providers = config.providers.filter((x) => x.id !== p.id);
+      if (settingsProviderId === p.id) settingsProviderId = config.providers[0].id;
+      try {
+        await persistConfigNow();
+        renderProviders();
+        renderProviderForm();
+      } catch (err) { toast(`删除服务失败：${err.message}`); }
+    });
+    item.append(name, base, del);
+    item.addEventListener("click", () => {
+      settingsProviderId = p.id;
+      renderProviders();
+      renderProviderForm();
+    });
+    els.providerList.appendChild(item);
+  }
+}
+
+function renderProviderForm() {
+  const p = selectedProvider();
+  if (!p) return;
+  settingsProviderId = p.id;
+  els.providerName.value = p.name || "";
+  els.providerBase.value = p.api_base || "";
+  els.providerKey.value = p.api_key || "";
+  els.providerKey.type = "password";
+  els.providerModels.value = (p.models || []).join("\n");
+}
+
+function bindProviderField(input, apply) {
+  input.addEventListener("input", () => {
+    const p = selectedProvider();
+    if (!p) return;
+    apply(p, input.value);
+    renderProviders();
+    persistConfigDebounced();
+  });
+}
+
+function renderPresetEditor() {
+  els.presetList.innerHTML = "";
+  (config.presets || []).forEach((preset, idx) => {
+    const row = el("div", "preset-row");
+    const head = el("div", "preset-row-head");
+    const nameInput = el("input");
+    nameInput.type = "text";
+    nameInput.value = preset.name || "";
+    nameInput.placeholder = "预设名称";
+    const delBtn = el("button", "preset-del", "删除");
+    delBtn.type = "button";
+    delBtn.addEventListener("click", async () => {
+      if ((config.presets || []).length <= 1) { toast("至少保留一个预设。"); return; }
+      if (!confirm(`确定删除预设「${preset.name}」？`)) return;
+      config.presets.splice(idx, 1);
+      try {
+        await persistConfigNow();
+        renderPresetEditor();
+      } catch (err) { toast(`删除预设失败：${err.message}`); }
+    });
+    head.append(nameInput, delBtn);
+    const promptInput = el("textarea");
+    promptInput.rows = 3;
+    promptInput.value = preset.prompt || "";
+    promptInput.placeholder = "该预设的提示词（将以「提示词 + 换行 + 待重写块」形式发送）";
+    nameInput.addEventListener("input", () => { preset.name = nameInput.value; persistConfigDebounced(); });
+    promptInput.addEventListener("input", () => { preset.prompt = promptInput.value; persistConfigDebounced(); });
+    row.append(head, promptInput);
+    els.presetList.appendChild(row);
+  });
+}
+
+async function openSettings() {
+  if (generating) { toast("正在生成中，请先停止再打开模型设置。"); return; }
+  settingsProviderId = config.selected_provider_id || (config.providers[0] && config.providers[0].id);
+  renderProviders();
+  renderProviderForm();
+  renderPresetEditor();
+  els.savedTip.textContent = "";
+  showSettingsView();
+}
+
+/* ---------------- 预设编辑浮层 ---------------- */
+
+let editingPresetIndex = 0;
+
+function openPresetModal() {
+  editingPresetIndex = Number(els.presetSelect.value || 0);
+  const p = selectedPreset();
+  els.presetEditName.value = p.name || "";
+  els.presetEditPrompt.value = p.prompt || "";
+  els.presetModal.hidden = false;
+  els.presetEditName.focus();
+}
+
+async function savePresetModal() {
+  const name = els.presetEditName.value.trim();
+  if (!name) { toast("预设名称不能为空。"); return; }
+  config.presets[editingPresetIndex] = { name, prompt: els.presetEditPrompt.value };
+  try {
+    await persistConfigNow();
+    els.presetSelect.selectedIndex = editingPresetIndex;
+    syncPresetChip();
+    els.presetModal.hidden = true;
+    if (!els.settingsView.hidden) renderPresetEditor();
+    toast("预设已保存");
+  } catch (err) { toast(`保存预设失败：${err.message}`); }
+}
+
+/* ---------------- 事件绑定 ---------------- */
+
+els.newSessionBtn.addEventListener("click", async () => {
+  if (generating) { toast("正在生成中，请先停止再新建会话。"); return; }
+  try {
+    await createAndSelectSession();
+  } catch (err) { toast(`新建会话失败：${err.message}`); }
+});
+
+els.settingsBtn.addEventListener("click", () => { openSettings().catch((e) => toast(e.message)); });
+els.backBtn.addEventListener("click", () => {
+  showRewriteView();
+  rebuildModelSelect();
+  rebuildPresetSelect();
+  syncHeader();
+});
+
+els.rewriteBtn.addEventListener("click", () => {
+  if (generating) stopGeneration();
+  else startRewrite();
+});
+
+els.inputBox.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    startRewrite();
+  }
+});
+
+els.modelSelect.addEventListener("change", () => {
+  const sel = parseModelValue(els.modelSelect.value);
+  if (!sel) return;
+  config.selected_provider_id = sel.providerId;
+  config.selected_model = sel.model;
+  persistConfigDebounced();
+});
+
+els.tempSelect.addEventListener("change", () => {
+  config.default_temp = parseFloat(els.tempSelect.value);
+  persistConfigDebounced();
+});
+els.topPSelect.addEventListener("change", () => {
+  config.default_top_p = parseFloat(els.topPSelect.value);
+  persistConfigDebounced();
+});
+els.presetSelect.addEventListener("change", () => {
+  syncPresetChip();
+  if (currentSessionId) {
+    api(`/api/sessions/${currentSessionId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ preset_name: selectedPreset().name }),
+    }).then(() => refreshSessions()).catch(() => {});
+  }
+});
+
+els.editPresetBtn.addEventListener("click", openPresetModal);
+els.presetSaveBtn.addEventListener("click", savePresetModal);
+els.presetCancelBtn.addEventListener("click", () => { els.presetModal.hidden = true; });
+els.presetModal.addEventListener("click", (e) => {
+  if (e.target === els.presetModal) els.presetModal.hidden = true;
+});
+
+els.addProviderBtn.addEventListener("click", async () => {
+  const p = {
+    id: genId("provider"),
+    name: "新服务",
+    api_base: "http://127.0.0.1:11434/v1",
+    api_key: "",
+    models: [],
+  };
+  config.providers.push(p);
+  settingsProviderId = p.id;
+  try {
+    await persistConfigNow();
+    renderProviders();
+    renderProviderForm();
+    els.providerName.focus();
+    els.providerName.select();
+  } catch (err) { toast(`添加服务失败：${err.message}`); }
+});
+
+els.toggleKeyBtn.addEventListener("click", () => {
+  els.providerKey.type = els.providerKey.type === "password" ? "text" : "password";
+});
+
+bindProviderField(els.providerName, (p, v) => { p.name = v; });
+bindProviderField(els.providerBase, (p, v) => { p.api_base = v; });
+bindProviderField(els.providerKey, (p, v) => { p.api_key = v; });
+bindProviderField(els.providerModels, (p, v) => {
+  p.models = v.split("\n").map((s) => s.trim()).filter(Boolean);
+});
+
+els.addPresetBtn.addEventListener("click", async () => {
+  config.presets.push({ name: "新预设", prompt: "" });
+  try {
+    await persistConfigNow();
+    renderPresetEditor();
+  } catch (err) { toast(`添加预设失败：${err.message}`); }
+});
+
+/* ---------------- 初始化 ---------------- */
+
+(async function init() {
+  try {
+    config = await api("/api/config");
+  } catch (e) {
+    toast(`加载配置失败：${e.message}`);
+    config = { providers: [], presets: [], window: {} };
+  }
+  buildParamSelects();
+  rebuildModelSelect();
+  rebuildPresetSelect();
+
+  try {
+    await refreshSessions();
+    if (sessions.length) {
+      await selectSession(sessions[0].id);
+    } else {
+      await createAndSelectSession();
+    }
+  } catch (e) {
+    toast(`加载会话失败：${e.message}`);
+  }
+  els.inputBox.focus();
+})();

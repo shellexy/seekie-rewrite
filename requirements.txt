@@ -1,0 +1,4 @@
+# seekie-rewrite 运行依赖（Debian/Ubuntu 可直接用系统包，见 README）
+pywebview>=5.0
+PyQt6>=6.6
+PyQt6-WebEngine>=6.6
