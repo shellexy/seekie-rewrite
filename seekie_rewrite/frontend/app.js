@@ -605,26 +605,21 @@ function fmtCount(n) {
   return `${Number(n || 0).toLocaleString()} 字`;
 }
 
-function chunkSeparator(label) {
+function chunkSeparator() {
   const sep = el("div", "chunk-sep");
   sep.setAttribute("aria-hidden", "true");
-  sep.appendChild(el("span", "chunk-sep-label", label));
   return sep;
 }
 
 // 按 spans 把文本切成文本节点 + 分隔线（纯视觉，不改变文本内容本身）；
-// 分隔线只出现在重写块之后（最后一个块除外），编号为重写块序号。
+// 分隔线只出现在重写块之后（最后一个块除外），无标号、仅略微拉开块间距离。
 function segmentBody(body, text, spans, side) {
   body.textContent = "";
-  let rewriteNo = 0;
   spans.forEach((span, i) => {
     const start = side === "in" ? span.i0 : span.o0;
     const end = side === "in" ? span.i1 : span.o1;
     body.appendChild(document.createTextNode(String(text).slice(start, end)));
-    if (span.k === "rewrite") {
-      rewriteNo += 1;
-      if (i < spans.length - 1) body.appendChild(chunkSeparator(`第${rewriteNo}块`));
-    }
+    if (span.k === "rewrite" && i < spans.length - 1) body.appendChild(chunkSeparator());
   });
 }
 
@@ -971,7 +966,6 @@ async function startRewrite(opts = {}) {
   let pending = "";
   let totalOutLen = 0;
   let streamBlocks = [];
-  let rewriteSepNo = 0;
   function appendOut(text) {
     tempCard.outNode.appendData(text);
     totalOutLen += text.length;
@@ -983,8 +977,7 @@ async function startRewrite(opts = {}) {
     }
   }
   function insertChunkSeparator() {
-    rewriteSepNo += 1;
-    tempCard.outBody.appendChild(chunkSeparator(`第${rewriteSepNo}块`));
+    tempCard.outBody.appendChild(chunkSeparator());
     const node = document.createTextNode("");
     tempCard.outBody.appendChild(node);
     tempCard.outNode = node;
