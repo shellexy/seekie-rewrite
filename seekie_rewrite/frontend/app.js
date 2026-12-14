@@ -817,7 +817,7 @@ function renderTurnCard(turn) {
         syncHeader();
       } catch (err) { toast(`删除失败：${err.message}`); }
     }, true),
-    diffStatsEl, // 增删统计在「删除」右边（靠行尾对齐，见 .diff-mini-stats）
+    diffStatsEl, // 增删统计紧跟在「删除」右边（见 .diff-mini-stats）
   );
   card.appendChild(actions);
   return card;

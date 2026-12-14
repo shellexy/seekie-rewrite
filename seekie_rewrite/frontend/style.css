@@ -338,7 +338,7 @@ select, input, textarea { font-family: inherit; }
 /* Diff */
 .diff-wrap { display: flex; flex-direction: column; gap: 10px; }
 .diff-wrap[hidden] { display: none; }
-/* 增删统计：放在按钮行「删除」右边并靠行尾对齐，无颜色字样，颜色本身区分增删 */
+/* 增删统计：紧跟在按钮行「删除」右边（8px 间距），无颜色字样，颜色本身区分增删 */
 .diff-mini-stats {
   display: inline-flex;
   align-items: center;
