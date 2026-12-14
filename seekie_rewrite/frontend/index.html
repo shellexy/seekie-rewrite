@@ -21,11 +21,7 @@
   <!-- 右侧主工作区 -->
   <main id="main">
     <section id="rewriteView" class="view">
-      <header class="main-head">
-        <h1 id="sessionTitle">新会话</h1>
-        <span id="presetChip" class="chip" hidden></span>
-        <span id="streamStatus" class="stream-status"></span>
-      </header>
+      <!-- 会话标题显示在窗口标题栏（见 syncHeader），页内不再有标题行 -->
 
       <div id="cardFlow" class="card-flow">
         <div id="completedCards" class="cards-stack"></div>
@@ -39,7 +35,10 @@
       <section class="composer" id="composer">
         <textarea id="inputBox" placeholder="在此粘贴或输入需要重写的原文（支持多段长文，按 Ctrl+Enter 开始重写）……"></textarea>
         <div class="control-row">
-          <select id="modelSelect" class="ctl-select" title="选择模型（按服务分组）"></select>
+          <label class="ctl" title="选择模型（按服务分组）">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
+            <select id="modelSelect" class="ctl-select"></select>
+          </label>
           <label class="ctl">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 4a2 2 0 0 0-4 0v9.3a4.5 4.5 0 1 0 4 0Z"/></svg>
             <select id="tempSelect" class="ctl-select" title="温度 (temperature)"></select>
@@ -54,6 +53,7 @@
           </label>
           <button id="editPresetBtn" class="ctl-edit" type="button" title="编辑当前预设提示词">编辑预设</button>
           <span class="spacer"></span>
+          <span id="streamStatus" class="stream-status"></span>
           <button id="rewriteBtn" class="primary-btn" type="button" title="开始新的重写（输入框可立即继续使用，发送到新卡片；停止请点卡片上的按钮）">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8Z"/><path d="M19 15l.9 3.1L23 19l-3.1.9L19 23l-.9-3.1L15 19l3.1-.9Z"/></svg>
             <span id="rewriteBtnText">重写</span>
@@ -62,13 +62,22 @@
       </section>
     </section>
 
+    <!-- 右上角悬浮目录：本会话导航 -->
+    <button id="tocBtn" class="toc-btn" type="button" title="本会话目录">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="18" r="1" fill="currentColor" stroke="none"/></svg>
+      <span>目录</span>
+    </button>
+    <div id="tocPanel" class="toc-panel" hidden>
+      <div class="toc-head">本会话目录</div>
+      <div id="tocList" class="toc-list"></div>
+    </div>
+
     <!-- 模型设置页 -->
     <section id="settingsView" class="view" hidden>
-      <header class="main-head">
+      <div class="settings-head">
         <button id="backBtn" class="ghost-btn" type="button">← 返回重写</button>
-        <h1>模型设置</h1>
         <span id="savedTip" class="saved-tip"></span>
-      </header>
+      </div>
       <div class="settings-body">
         <div class="provider-pane">
           <div class="pane-title">服务提供商</div>

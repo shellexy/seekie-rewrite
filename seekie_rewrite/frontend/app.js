@@ -9,9 +9,10 @@ const els = {
   rewriteView: $("rewriteView"),
   settingsView: $("settingsView"),
   backBtn: $("backBtn"),
-  sessionTitle: $("sessionTitle"),
-  presetChip: $("presetChip"),
   streamStatus: $("streamStatus"),
+  tocBtn: $("tocBtn"),
+  tocPanel: $("tocPanel"),
+  tocList: $("tocList"),
   cardFlow: $("cardFlow"),
   completedCards: $("completedCards"),
   streamingCards: $("streamingCards"),
@@ -367,7 +368,6 @@ function rebuildPresetSelect() {
     els.presetSelect.appendChild(opt);
   });
   if (idx >= 0 && idx < (config.presets || []).length) els.presetSelect.selectedIndex = idx;
-  syncPresetChip();
 }
 
 function selectedPreset() {
@@ -380,13 +380,6 @@ function presetOfTurn(turn) {
   if (!turn.prompt) return "";
   const hit = (config.presets || []).find((p) => p.prompt === turn.prompt);
   return hit ? hit.name : "";
-}
-
-function syncPresetChip() {
-  const sess = sessions.find((s) => s.id === currentSessionId);
-  const name = (sess && sess.preset_name) || selectedPreset().name;
-  els.presetChip.hidden = !name;
-  els.presetChip.textContent = name ? `预设： ${name}` : "";
 }
 
 function setSelectByNumber(selectEl, value, fallback) {
@@ -540,11 +533,33 @@ function startRename(item, session, titleEl) {
   input.addEventListener("blur", () => commit(true));
 }
 
-function syncHeader() {
-  const sess = sessions.find((s) => s.id === currentSessionId);
-  els.sessionTitle.textContent = sess ? sess.title || "新会话" : "新会话";
-  syncPresetChip();
+const BASE_WINDOW_TITLE = "seekie-rewrite";
+const SETTINGS_WINDOW_TITLE = "模型设置 - seekie-rewrite";
+let lastWindowTitle = BASE_WINDOW_TITLE;
+
+function applyWindowTitle(text) {
+  lastWindowTitle = text;
+  document.title = text;
+  const apiObj = window.pywebview && window.pywebview.api;
+  if (apiObj && typeof apiObj.set_window_title === "function") {
+    Promise.resolve(apiObj.set_window_title(text)).catch(() => {});
+  }
 }
+
+function syncHeader() {
+  // 页内不再显示标题：会话标题同步到窗口标题栏（默认「新会话」不算有标题内容，保持基础标题）
+  const sess = sessions.find((s) => s.id === currentSessionId);
+  const title = sess ? (sess.title || "").trim() : "";
+  applyWindowTitle(title && title !== "新会话" ? `${title} - seekie-rewrite` : BASE_WINDOW_TITLE);
+}
+
+window.addEventListener("pywebviewready", () => {
+  // 桥接就绪时把当前标题补推一次原生窗口（页面打开早期可能尚无桥接）
+  const apiObj = window.pywebview && window.pywebview.api;
+  if (apiObj && typeof apiObj.set_window_title === "function") {
+    Promise.resolve(apiObj.set_window_title(lastWindowTitle)).catch(() => {});
+  }
+});
 
 async function createAndSelectSession() {
   const sess = await api("/api/sessions", {
@@ -586,17 +601,23 @@ function actionButton(label, onClick, danger = false) {
   return b;
 }
 
+function fmtCount(n) {
+  return `${Number(n || 0).toLocaleString()} 字`;
+}
+
 function makePane(title, bodyText) {
   const pane = el("div", "pane");
   const head = el("div", "pane-head");
   head.appendChild(el("span", "pane-title", title));
+  const countEl = el("span", "pane-count", fmtCount(bodyText == null ? 0 : bodyText.length));
+  head.appendChild(countEl);
   const expandBtn = el("button", "expand-btn", "展开"); // 默认收起（卡片带 collapsed 类）：栏体限高 320px
   expandBtn.type = "button";
   head.appendChild(expandBtn);
   const body = el("div", "pane-body");
   if (bodyText != null) body.textContent = bodyText;
   pane.append(head, body);
-  return { pane, body, expandBtn };
+  return { pane, body, expandBtn, countEl };
 }
 
 function wireExpand(card, btn) {
@@ -920,6 +941,7 @@ async function startRewrite(opts = {}) {
   let pending = "";
   function appendOut(text) {
     tempCard.outNode.appendData(text);
+    tempCard.outCount.textContent = fmtCount(tempCard.outNode.data.length);
     // 收起状态下结果栏限高滚动：流式期间自动贴底，正在输出的内容始终可见
     if (tempCard.card.classList.contains("collapsed")) {
       const body = tempCard.outBody;
@@ -1059,7 +1081,7 @@ function renderStreamingCard(rawText, model, temp, topP, presetName, onStop = nu
   const stopBtn = actionButton("■ 停止生成", () => { if (onStop) onStop(); }, true);
   actions.appendChild(stopBtn);
   card.append(meta, content, actions);
-  return { card, outNode, outBody: right.body, status, stopBtn };
+  return { card, outNode, outBody: right.body, outCount: right.countEl, status, stopBtn };
 }
 
 function parseSseBlock(block) {
@@ -1085,13 +1107,86 @@ function showSettingsView() {
   els.rewriteView.hidden = true;
   els.settingsView.hidden = false;
   els.settingsBtn.classList.add("active");
+  els.tocBtn.hidden = true;
+  closeToc();
+  applyWindowTitle(SETTINGS_WINDOW_TITLE);
 }
 
 function showRewriteView() {
   els.settingsView.hidden = true;
   els.rewriteView.hidden = false;
   els.settingsBtn.classList.remove("active");
+  els.tocBtn.hidden = false;
+  syncHeader();
 }
+
+/* ---------------- 会话目录（悬浮面板） ---------------- */
+
+function tocEntries() {
+  const entries = [];
+  for (const turn of currentTurns) {
+    entries.push({
+      text: turn.raw_input || "",
+      streaming: false,
+      target: els.completedCards.querySelector(`[data-turn-id="${turn.id}"]`),
+    });
+  }
+  for (const job of activeJobs.values()) {
+    if (job.sessionId !== currentSessionId || !job.card) continue;
+    const firstBody = job.card.querySelector(".pane-body");
+    entries.push({ text: firstBody ? firstBody.textContent : "", streaming: true, target: job.card });
+  }
+  return entries;
+}
+
+function renderToc() {
+  const list = els.tocList;
+  list.innerHTML = "";
+  const entries = tocEntries();
+  if (!entries.length) {
+    list.appendChild(el("div", "toc-empty", "暂无记录"));
+    return;
+  }
+  for (const entry of entries) {
+    const btn = el("button", "toc-item");
+    btn.type = "button";
+    const preview = String(entry.text || "").split("\n").slice(0, 2).join("\n");
+    btn.appendChild(el("span", "toc-item-text", preview || "（空）"));
+    if (entry.streaming) btn.appendChild(el("span", "toc-item-tag", "生成中"));
+    btn.title = "跳转到该卡片";
+    btn.addEventListener("click", () => {
+      closeToc();
+      const target = entry.target;
+      if (!target) return;
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      target.classList.remove("toc-flash");
+      void target.offsetWidth; // 重启动画
+      target.classList.add("toc-flash");
+    });
+    list.appendChild(btn);
+  }
+}
+
+function openToc() {
+  renderToc();
+  els.tocPanel.hidden = false;
+}
+
+function closeToc() {
+  if (els.tocPanel) els.tocPanel.hidden = true;
+}
+
+els.tocBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (els.tocPanel.hidden) openToc(); else closeToc();
+});
+els.tocPanel.addEventListener("click", (e) => e.stopPropagation());
+document.addEventListener("click", (e) => {
+  if (!els.tocPanel.hidden && !e.target.closest("#tocPanel, #tocBtn")) closeToc();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeToc();
+});
 
 /* ---------------- 模型设置页 ---------------- */
 
@@ -1214,7 +1309,6 @@ async function savePresetModal() {
   try {
     await persistConfigNow();
     els.presetSelect.selectedIndex = editingPresetIndex;
-    syncPresetChip();
     els.presetModal.hidden = true;
     if (!els.settingsView.hidden) renderPresetEditor();
     toast("预设已保存");
@@ -1345,7 +1439,6 @@ els.topPSelect.addEventListener("change", () => {
   persistConfigDebounced();
 });
 els.presetSelect.addEventListener("change", () => {
-  syncPresetChip();
   if (currentSessionId) {
     api(`/api/sessions/${currentSessionId}`, {
       method: "PATCH",

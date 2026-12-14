@@ -229,6 +229,58 @@ class GtkDevToolsThreadingTest(unittest.TestCase):
         self.assertEqual(wv.inspector.shown, 1)
 
 
+class WindowTitleTest(unittest.TestCase):
+    """set_window_title：Qt 经控制器信号排队、GTK 工作线程经 idle 排队，实际设置在 GUI/主线程。"""
+
+    def test_qt_path_emits_title_signal(self):
+        api = SeekieApi()
+        api._window = types.SimpleNamespace(title="old")
+        emitted = []
+
+        class FakeSignal:
+            def emit(self, t):
+                emitted.append(t)
+
+        api._qt_controller = types.SimpleNamespace(title_requested=FakeSignal())
+        with mock.patch.object(SeekieApi, "_running_qt_app", return_value=object()):
+            r = api.set_window_title("我的会话 - seekie-rewrite")
+        self.assertEqual(r, {"ok": True})
+        self.assertEqual(emitted, ["我的会话 - seekie-rewrite"])
+        self.assertEqual(api._window.title, "old")  # 未在桥接线程直设
+        api._apply_window_title(emitted[0])
+        self.assertEqual(api._window.title, "我的会话 - seekie-rewrite")
+
+    def test_gtk_worker_thread_schedules(self):
+        idle_callbacks = []
+
+        class FakeGLib:
+            @staticmethod
+            def idle_add(fn):
+                idle_callbacks.append(fn)
+                return 1
+
+        gi = types.ModuleType("gi")
+        gi.require_version = lambda *_a, **_k: None
+        repo = types.ModuleType("gi.repository")
+        repo.GLib = FakeGLib
+        gi.repository = repo
+        stubs = {"gi": gi, "gi.repository": repo}
+
+        api = SeekieApi()
+        api._window = types.SimpleNamespace(title="old")
+        result = []
+        with mock.patch.dict(sys.modules, stubs):
+            t = threading.Thread(target=lambda: result.append(api.set_window_title("T - seekie-rewrite")))
+            t.start()
+            t.join(timeout=5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(result, [{"ok": True}])
+        self.assertEqual(api._window.title, "old")
+        self.assertEqual(len(idle_callbacks), 1)
+        idle_callbacks[0]()
+        self.assertEqual(api._window.title, "T - seekie-rewrite")
+
+
 class NoWindowTest(unittest.TestCase):
     def test_no_window_returns_error_not_raise(self):
         api = SeekieApi()

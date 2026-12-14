@@ -248,14 +248,23 @@ def _qt_devtools_controller_cls():
 
         class _QtDevToolsController(QObject):
             toggle_requested = signal_cls()
+            title_requested = signal_cls(str)
 
             def __init__(self):
                 super().__init__()
                 self.on_toggle = None
+                self.on_title = None
 
             def _dispatch(self):
                 if self.on_toggle is not None:
                     self.on_toggle()
+
+            def _dispatch_title(self, title):
+                if self.on_title is not None:
+                    try:
+                        self.on_title(title)
+                    except Exception as e:
+                        print(f"seekie-rewrite: 设置窗口标题失败：{e}", file=sys.stderr, flush=True)
 
         _QT_DEVTOOLS_CONTROLLER_CLS = _QtDevToolsController
     return _QT_DEVTOOLS_CONTROLLER_CLS
@@ -343,6 +352,8 @@ class SeekieApi:
             ctrl = _qt_devtools_controller_cls()()
             ctrl.on_toggle = self._toggle_qt_from_gui_thread
             ctrl.toggle_requested.connect(ctrl._dispatch)
+            ctrl.on_title = self._apply_window_title
+            ctrl.title_requested.connect(ctrl._dispatch_title)
             if app is not None:
                 core = _loaded_qt_module("QtCore")
                 if core is not None and core.QThread.currentThread() is not app.thread():
@@ -351,6 +362,36 @@ class SeekieApi:
             return ctrl
         except Exception:
             return None
+
+    def set_window_title(self, title) -> dict:
+        """前端同步窗口标题到原生标题栏（「会话标题 - seekie-rewrite」）。
+
+        桥接回调在工作线程：Qt 经控制器信号排队到 GUI 线程、GTK 经 idle_add
+        排队到主循环执行实际设置（见 _apply_window_title）。
+        """
+        try:
+            text = str(title or "")
+            app = self._running_qt_app()
+            if app is not None:
+                ctrl = self.ensure_qt_devtools_controller(app)
+                if ctrl is not None:
+                    ctrl.title_requested.emit(text)
+                    return {"ok": True}
+            if threading.current_thread() is not threading.main_thread():
+                if self._schedule_on_gtk_main(lambda: self._apply_window_title(text)):
+                    return {"ok": True}
+            self._apply_window_title(text)
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def _apply_window_title(self, text) -> None:
+        """在 GUI/主线程设置原生窗口标题。"""
+        try:
+            if self._window is not None:
+                self._window.title = str(text or "")
+        except Exception as e:
+            print(f"seekie-rewrite: 设置窗口标题失败：{e}", file=sys.stderr, flush=True)
 
     def _toggle_qt_from_gui_thread(self) -> None:
         """在 GUI 线程执行的 Qt DevTools 切换（经控制器信号排队至此）；异常只打印不外抛。"""

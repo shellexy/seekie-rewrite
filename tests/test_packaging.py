@@ -51,6 +51,16 @@ class PackagingTest(unittest.TestCase):
         # 收起时流式追加后结果栏自动贴底
         self.assertIn("body.scrollTop = body.scrollHeight", js)
 
+    def test_frontend_head_toc_and_counts(self):
+        html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+        js = (FRONTEND_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("main-head", html)  # 页内标题行已移除，标题进窗口标题栏
+        self.assertIn('id="tocBtn"', html)  # 右上角悬浮目录按钮
+        self.assertIn('id="tocPanel"', html)
+        self.assertIn('id="streamStatus"', html)  # 流式状态移到输入区
+        self.assertIn("set_window_title", js)  # 标题同步桥接调用
+        self.assertIn("pane-count", js)  # 卡片标题右侧字数
+
     def test_frontend_inside_package(self):
         self.assertTrue((FRONTEND_DIR / "index.html").is_file())
         self.assertTrue((FRONTEND_DIR / "app.js").is_file())
