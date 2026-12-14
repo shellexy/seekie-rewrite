@@ -174,13 +174,14 @@ select, input, textarea { font-family: inherit; }
 .toc-btn {
   position: fixed;
   top: 12px;
-  right: calc(20px + var(--scrollbar-w)); /* 与卡片/输入框右缘齐平 */
+  right: 12px; /* 贴在右上角落，尽量不遮挡内容 */
   z-index: 90;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 14px;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: #fff;
@@ -193,8 +194,8 @@ select, input, textarea { font-family: inherit; }
 .toc-btn[hidden] { display: none; }
 .toc-panel {
   position: fixed;
-  top: 54px;
-  right: calc(20px + var(--scrollbar-w));
+  top: 56px;
+  right: 12px;
   z-index: 90;
   width: min(360px, 86vw);
   max-height: 62vh;
@@ -252,7 +253,7 @@ select, input, textarea { font-family: inherit; }
 
 /* overflow-y: scroll + scrollbar-gutter: 滚动槽常驻，卡片宽度不随滚动条出现/消失变化；
    两侧不再加内边距，卡片边框与下方输入框（composer）左右对齐（composer 右内缩一个滚动槽宽） */
-.card-flow { flex: 1; overflow-y: scroll; scrollbar-gutter: stable; min-height: 0; padding: 2px 0 8px; display: flex; flex-direction: column; gap: 14px; }
+.card-flow { flex: 1; overflow-y: scroll; scrollbar-gutter: stable; min-height: 0; padding: 2px 0 8px; display: flex; flex-direction: column; gap: 14px; border-radius: 16px; } /* 滚动区域圆角：滚动条端部与卡片阴影在四角处圆角裁剪 */
 .cards-stack { display: flex; flex-direction: column; gap: 14px; }
 .cards-stack:empty { display: none; }
 .empty-state[hidden] { display: none !important; }
@@ -292,7 +293,7 @@ select, input, textarea { font-family: inherit; }
 }
 .pane-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .pane-title { font-weight: 700; font-size: 13px; }
-.pane-count { margin-right: auto; color: var(--muted); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.pane-count { margin-right: auto; color: var(--muted); font-size: 13px; font-weight: 400; white-space: nowrap; } /* 与标题同字号，高度齐平 */
 .expand-btn {
   border: none;
   background: transparent;
