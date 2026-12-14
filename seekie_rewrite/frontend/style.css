@@ -343,7 +343,7 @@ select, input, textarea { font-family: inherit; }
   display: inline-flex;
   align-items: center;
   min-height: 30px;
-  margin-left: auto;
+  margin-left: 8px;
   font-size: 12.5px;
   color: var(--muted);
   white-space: nowrap;
