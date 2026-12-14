@@ -1,5 +1,7 @@
 # seekie-rewrite
 
+[![Version](https://img.shields.io/github/v/release/shellexy/seekie-rewrite?label=version&style=flat-square)](https://github.com/shellexy/seekie-rewrite/releases) [![Build](https://github.com/shellexy/seekie-rewrite/actions/workflows/build.yml/badge.svg)](https://github.com/shellexy/seekie-rewrite/actions/workflows/build.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE) ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey?style=flat-square)
+
 桌面端文本润色与智能重写工具：面向长文本（3 万字以上）与多段落 Markdown 文档的流式重写客户端，支持 OpenAI 兼容协议、智能切块重写、红绿差异对比以及规范化的 JSONL 语料日志保存。
 
 ## 技术栈
