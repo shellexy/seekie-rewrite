@@ -57,6 +57,8 @@ class PackagingTest(unittest.TestCase):
         self.assertNotIn("main-head", html)  # 页内标题行已移除，标题进窗口标题栏
         self.assertIn('id="tocBtn"', html)  # 右上角悬浮目录按钮
         self.assertIn('id="tocPanel"', html)
+        self.assertIn('id="tocExportBtn"', html)  # 目录顶栏右侧导出链接
+        self.assertIn("buildSessionHtml", js)  # HTML 导出生成（每卡双列表格）
         self.assertIn('id="streamStatus"', html)  # 流式状态移到输入区
         self.assertIn("set_window_title", js)  # 标题同步桥接调用
         self.assertIn("pane-count", js)  # 卡片标题右侧字数

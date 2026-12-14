@@ -13,6 +13,7 @@ const els = {
   tocBtn: $("tocBtn"),
   tocPanel: $("tocPanel"),
   tocList: $("tocList"),
+  tocExportBtn: $("tocExportBtn"),
   cardFlow: $("cardFlow"),
   completedCards: $("completedCards"),
   streamingCards: $("streamingCards"),
@@ -1224,9 +1225,63 @@ function closeToc() {
   if (els.tocPanel) els.tocPanel.hidden = true;
 }
 
+function escapeHtmlText(s) {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// 导出 HTML：每卡仅一张「原文（字数）| 重写结果（字数）」双列表格（纯静态、无脚本）
+function buildSessionHtml() {
+  const sess = sessions.find((s) => s.id === currentSessionId);
+  const title = sess ? (sess.title || "seekie-rewrite") : "seekie-rewrite";
+  const tables = currentTurns.map((turn) => {
+    const raw = turn.raw_input || "";
+    const out = turn.output || "";
+    return `<table><thead><tr><th>原文 ${fmtCount(raw.length)}</th><th>重写结果 ${fmtCount(out.length)}</th></tr></thead>` +
+      `<tbody><tr><td>${escapeHtmlText(raw)}</td><td>${escapeHtmlText(out)}</td></tr></tbody></table>`;
+  }).join("\n");
+  return `<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<title>${escapeHtmlText(title)}</title>\n<style>\nbody { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; margin: 24px; color: #23202f; }\ntable { border-collapse: collapse; width: 100%; margin: 0 0 24px; }\nth, td { border: 1px solid #ddd8ee; padding: 10px 12px; text-align: left; vertical-align: top; width: 50%; font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }\nth { background: #f4f1fb; }\n</style>\n</head>\n<body>\n${tables}\n</body>\n</html>`;
+}
+
+function exportSessionHtml() {
+  if (!currentTurns.length) { toast("暂无可导出的记录。"); return; }
+  const sess = sessions.find((s) => s.id === currentSessionId);
+  const base = ((sess && sess.title) || "seekie-rewrite").replace(/[\\/:*?"<>|]/g, "_").trim() || "seekie-rewrite";
+  const filename = `${base}.html`;
+  const html = buildSessionHtml();
+  const apiObj = window.pywebview && window.pywebview.api;
+  if (apiObj && typeof apiObj.save_export_html === "function") {
+    // 桌面端：pywebview 默认不允许下载（ALLOW_DOWNLOADS=False，Blob 不会弹框），
+    // 改走后端原生保存对话框并写文件。
+    Promise.resolve(apiObj.save_export_html(html, filename))
+      .then((r) => {
+        if (r && r.ok) toast(`已导出到：${r.path || filename}`);
+        else if (r && r.cancelled) { /* 用户取消，不打扰 */ }
+        else toast(`导出失败：${(r && r.error) || "未知错误"}`);
+      })
+      .catch((err) => toast(`导出失败：${err && err.message ? err.message : err}`));
+    return;
+  }
+  // 普通浏览器回退：Blob 下载
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.addEventListener("click", (e) => e.stopPropagation()); // 防止冒泡触发目录面板的外部点击关闭
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast("已导出 HTML。");
+}
+
 els.tocBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   if (els.tocPanel.hidden) openToc(); else closeToc();
+});
+els.tocExportBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  exportSessionHtml();
 });
 els.tocPanel.addEventListener("click", (e) => e.stopPropagation());
 document.addEventListener("click", (e) => {
