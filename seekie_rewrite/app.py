@@ -249,24 +249,15 @@ def _qt_devtools_controller_cls():
         class _QtDevToolsController(QObject):
             toggle_requested = signal_cls()
             title_requested = signal_cls(str)
-            save_requested = signal_cls()
 
             def __init__(self):
                 super().__init__()
                 self.on_toggle = None
                 self.on_title = None
-                self.on_save = None
 
             def _dispatch(self):
                 if self.on_toggle is not None:
                     self.on_toggle()
-
-            def _dispatch_save(self):
-                if self.on_save is not None:
-                    try:
-                        self.on_save()
-                    except Exception as e:
-                        print(f"seekie-rewrite: 导出保存失败：{e}", file=sys.stderr, flush=True)
 
             def _dispatch_title(self, title):
                 if self.on_title is not None:
@@ -292,9 +283,6 @@ class SeekieApi:
         self._qt_dev_page = None
         self._qt_main_page = None
         self._qt_controller = None  # GUI 线程控制器：桥接线程经信号排队在此切换 DevTools
-        self._save_lock = threading.Lock()
-        self._pending_save = None  # (text, filename, done_event)，导出保存对话框专用
-        self._save_result: dict = {"ok": False, "error": "尚未保存"}
 
     def toggle_devtools(self) -> dict:
         try:
@@ -366,8 +354,6 @@ class SeekieApi:
             ctrl.toggle_requested.connect(ctrl._dispatch)
             ctrl.on_title = self._apply_window_title
             ctrl.title_requested.connect(ctrl._dispatch_title)
-            ctrl.on_save = self._do_pending_save
-            ctrl.save_requested.connect(ctrl._dispatch_save)
             if app is not None:
                 core = _loaded_qt_module("QtCore")
                 if core is not None and core.QThread.currentThread() is not app.thread():
@@ -406,69 +392,6 @@ class SeekieApi:
                 self._window.title = str(text or "")
         except Exception as e:
             print(f"seekie-rewrite: 设置窗口标题失败：{e}", file=sys.stderr, flush=True)
-
-    def save_export_html(self, html, filename) -> dict:
-        """前端请求把导出 HTML 存盘：弹原生保存对话框并在 GUI/主线程写文件。
-
-        pywebview 默认 ALLOW_DOWNLOADS=False，Blob 下载不会弹对话框，故走
-        create_file_dialog(SAVE)。对话框须在 GUI 线程：Qt 经控制器信号、
-        GTK 经 idle_add 排队执行（对话框打开期间桥接线程等待，属预期）。
-        用户取消时返回 {"ok": False, "cancelled": True}。
-        """
-        try:
-            text = str(html or "")
-            name = str(filename or "seekie-rewrite.html")
-            with self._save_lock:
-                app = self._running_qt_app()
-                if app is not None:
-                    ctrl = self.ensure_qt_devtools_controller(app)
-                    if ctrl is not None:
-                        done = threading.Event()
-                        self._pending_save = (text, name, done)
-                        ctrl.save_requested.emit()
-                        done.wait()
-                        return self._save_result
-                if threading.current_thread() is not threading.main_thread():
-                    return self._call_on_gtk_main_thread(
-                        lambda: self._do_save_export_html(text, name), timeout=None
-                    )
-                return self._do_save_export_html(text, name)
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
-
-    def _do_pending_save(self) -> None:
-        """GUI 线程：执行待处理的保存请求并唤醒桥接线程。"""
-        pending = self._pending_save
-        if pending is None:
-            return
-        text, name, done = pending
-        try:
-            self._save_result = self._do_save_export_html(text, name)
-        except Exception as e:  # _do_save_export_html 内部已兜底，这里仅防万一
-            self._save_result = {"ok": False, "error": str(e)}
-        finally:
-            done.set()
-
-    def _do_save_export_html(self, text: str, filename: str) -> dict:
-        """在 GUI/主线程：弹保存对话框并写文件。"""
-        try:
-            if self._window is None:
-                return {"ok": False, "error": "窗口尚未创建"}
-            try:
-                from webview import FileDialog
-
-                dialog_type = FileDialog.SAVE
-            except Exception:
-                dialog_type = 30  # pywebview SAVE_DIALOG 旧值
-            result = self._window.create_file_dialog(dialog_type, save_filename=filename)
-            if not result:
-                return {"ok": False, "cancelled": True}
-            path = result[0] if isinstance(result, (tuple, list)) else result
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(text)
-            return {"ok": True, "path": str(path)}
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
 
     def _toggle_qt_from_gui_thread(self) -> None:
         """在 GUI 线程执行的 Qt DevTools 切换（经控制器信号排队至此）；异常只打印不外抛。"""
@@ -637,7 +560,7 @@ class SeekieApi:
             print(f"seekie-rewrite: 切换开发者工具失败：{e}", file=sys.stderr, flush=True)
         return False  # GLib 回调返回 False 表示只执行一次
 
-    def _call_on_gtk_main_thread(self, fn, timeout: float | None = 2.0):
+    def _call_on_gtk_main_thread(self, fn):
         """在 GTK 主线程同步执行 fn 并返回结果。
 
         pywebview 桥接回调在工作线程运行，Gtk 对象只能在主线程操作，故工作线程
@@ -664,9 +587,7 @@ class SeekieApi:
             return False
 
         GLib.idle_add(run)
-        if timeout is None:
-            done.wait()  # 无超时：用于保存对话框等需要用户交互的操作
-        elif not done.wait(timeout):
+        if not done.wait(2.0):
             raise TimeoutError("GTK 主线程无响应，操作超时")
         if "error" in holder:
             raise holder["error"]
@@ -806,6 +727,12 @@ def main() -> None:
         return
 
     import webview  # GUI 后端走 pywebview 默认选择（Qt 优先，其次 GTK）
+
+    # 允许网页内容触发下载（导出 HTML 走 Blob + pywebview 内置下载处理弹保存框）
+    try:
+        webview.settings["ALLOW_DOWNLOADS"] = True
+    except Exception:
+        pass
 
     win_cfg = cfg.get("window") or {}
     width = int(win_cfg.get("width") or 1440)

@@ -1246,27 +1246,12 @@ function exportSessionHtml() {
   if (!currentTurns.length) { toast("暂无可导出的记录。"); return; }
   const sess = sessions.find((s) => s.id === currentSessionId);
   const base = ((sess && sess.title) || "seekie-rewrite").replace(/[\\/:*?"<>|]/g, "_").trim() || "seekie-rewrite";
-  const filename = `${base}.html`;
-  const html = buildSessionHtml();
-  const apiObj = window.pywebview && window.pywebview.api;
-  if (apiObj && typeof apiObj.save_export_html === "function") {
-    // 桌面端：pywebview 默认不允许下载（ALLOW_DOWNLOADS=False，Blob 不会弹框），
-    // 改走后端原生保存对话框并写文件。
-    Promise.resolve(apiObj.save_export_html(html, filename))
-      .then((r) => {
-        if (r && r.ok) toast(`已导出到：${r.path || filename}`);
-        else if (r && r.cancelled) { /* 用户取消，不打扰 */ }
-        else toast(`导出失败：${(r && r.error) || "未知错误"}`);
-      })
-      .catch((err) => toast(`导出失败：${err && err.message ? err.message : err}`));
-    return;
-  }
-  // 普通浏览器回退：Blob 下载
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  // Blob 下载：桌面端由 pywebview 内置下载处理弹保存框（启动时已开 ALLOW_DOWNLOADS），浏览器里为普通下载
+  const blob = new Blob([buildSessionHtml()], { type: "text/html;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = `${base}.html`;
   document.body.appendChild(a);
   a.addEventListener("click", (e) => e.stopPropagation()); // 防止冒泡触发目录面板的外部点击关闭
   a.click();

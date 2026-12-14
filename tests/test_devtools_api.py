@@ -1,9 +1,7 @@
 import sys
-import tempfile
 import threading
 import types
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from seekie_rewrite import app as seekie_app
@@ -281,92 +279,6 @@ class WindowTitleTest(unittest.TestCase):
         self.assertEqual(len(idle_callbacks), 1)
         idle_callbacks[0]()
         self.assertEqual(api._window.title, "T - seekie-rewrite")
-
-
-class FakeSaveWindow:
-    def __init__(self, result):
-        self._result = result
-        self.calls = []
-
-    def create_file_dialog(self, dialog_type, save_filename=""):
-        self.calls.append((dialog_type, save_filename))
-        return self._result
-
-
-class SaveExportTest(unittest.TestCase):
-    """save_export_html：弹原生保存对话框并写文件；Qt 经信号、GTK 经 idle 排队到 GUI/主线程。"""
-
-    def test_direct_save_writes_file(self):
-        with tempfile.TemporaryDirectory() as td:
-            path = Path(td) / "会话.html"
-            api = SeekieApi()
-            api._window = FakeSaveWindow((str(path),))
-            with mock.patch.object(SeekieApi, "_running_qt_app", return_value=None):
-                r = api.save_export_html("<html>hi</html>", "会话.html")
-            self.assertTrue(r["ok"])
-            self.assertEqual(r["path"], str(path))
-            self.assertEqual(path.read_text(encoding="utf-8"), "<html>hi</html>")
-            self.assertEqual(api._window.calls[0][1], "会话.html")
-            self.assertEqual(int(api._window.calls[0][0]), 30)  # FileDialog.SAVE
-
-    def test_cancelled_dialog(self):
-        api = SeekieApi()
-        api._window = FakeSaveWindow(None)
-        with mock.patch.object(SeekieApi, "_running_qt_app", return_value=None):
-            r = api.save_export_html("<html/>", "x.html")
-        self.assertEqual(r, {"ok": False, "cancelled": True})
-
-    def test_qt_path_emits_save_signal(self):
-        with tempfile.TemporaryDirectory() as td:
-            path = Path(td) / "q.html"
-            api = SeekieApi()
-            api._window = FakeSaveWindow((str(path),))
-            emitted = []
-
-            class FakeSignal:
-                def emit(self):
-                    emitted.append(1)
-                    api._do_pending_save()  # 模拟 GUI 线程槽执行
-
-            api._qt_controller = types.SimpleNamespace(save_requested=FakeSignal())
-            with mock.patch.object(SeekieApi, "_running_qt_app", return_value=object()):
-                r = api.save_export_html("<p>q</p>", "q.html")
-            self.assertEqual(emitted, [1])
-            self.assertTrue(r["ok"])
-            self.assertEqual(path.read_text(encoding="utf-8"), "<p>q</p>")
-
-    def test_gtk_worker_thread_schedules(self):
-        idle_callbacks = []
-
-        class FakeGLib:
-            @staticmethod
-            def idle_add(fn):
-                idle_callbacks.append(fn)
-                return 1
-
-        gi = types.ModuleType("gi")
-        gi.require_version = lambda *_a, **_k: None
-        repo = types.ModuleType("gi.repository")
-        repo.GLib = FakeGLib
-        gi.repository = repo
-        stubs = {"gi": gi, "gi.repository": repo}
-
-        with tempfile.TemporaryDirectory() as td:
-            path = Path(td) / "g.html"
-            api = SeekieApi()
-            api._window = FakeSaveWindow((str(path),))
-            result = []
-            with mock.patch.dict(sys.modules, stubs):
-                t = threading.Thread(target=lambda: result.append(api.save_export_html("<p>g</p>", "g.html")))
-                t.start()
-                t.join(timeout=0.5)
-                self.assertTrue(t.is_alive())  # 等主线程弹框期间阻塞在桥接线程
-                self.assertEqual(len(idle_callbacks), 1)
-                idle_callbacks[0]()  # 模拟主循环执行（弹框+写文件）
-                t.join(timeout=5)
-            self.assertFalse(t.is_alive())
-            self.assertTrue(result[0]["ok"])
-            self.assertEqual(path.read_text(encoding="utf-8"), "<p>g</p>")
 
 
 class NoWindowTest(unittest.TestCase):

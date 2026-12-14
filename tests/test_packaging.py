@@ -63,6 +63,8 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("set_window_title", js)  # 标题同步桥接调用
         self.assertIn("pane-count", js)  # 卡片标题右侧字数
         self.assertIn("chunk-sep", js)  # 块边界视觉分隔线（仅视觉）
+        # 导出走 Blob 下载：启动时开启 pywebview 下载处理（弹原生保存框）
+        self.assertIn("ALLOW_DOWNLOADS", (ROOT / "seekie_rewrite" / "app.py").read_text(encoding="utf-8"))
 
     def test_frontend_inside_package(self):
         self.assertTrue((FRONTEND_DIR / "index.html").is_file())
