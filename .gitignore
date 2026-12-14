@@ -1,9 +1,11 @@
 __pycache__/
 *.pyc
-.demo-config*/
-.chrome-profile*/
-*.log
 build/
 dist/
+*.spec
+!packaging/pyinstaller/*.spec
 *.egg-info/
-.test-home/
+.venv*/
+*.swp
+*.swo
+.DS_Store
