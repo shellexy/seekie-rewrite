@@ -22,7 +22,7 @@ MAX_BLOCK_TOKENS = 550  # 兼容导出的上限（允许范围上限）
 _TARGET_TENTHS = 5120  # 尽量接近的目标 512 token
 _MAX_TENTHS = 5500  # 每块允许最大值 550 token
 _MIN_TENTHS = 2000  # 每块允许最小值 200 token（原子行过大等情况不可避免时例外）
-_MIN_REWRITE_TENTHS = 1000  # 文本不足 100 token 不重写；尾块借行后至少达到此值
+_MIN_REWRITE_TENTHS = 600  # 文本不足 60 token 不重写；尾块借行后至少达到此值
 
 _KIND_REWRITE = "rewrite"
 _KIND_PASSTHROUGH = "passthrough"

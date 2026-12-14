@@ -198,7 +198,7 @@ select, input, textarea { font-family: inherit; }
   right: 8px;
   z-index: 90;
   width: min(360px, 86vw);
-  max-height: 90vh;
+  max-height: 86vh;
   display: flex;
   flex-direction: column;
   background: #fff;
