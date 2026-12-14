@@ -1,24 +1,24 @@
-/* seekie-rewrite — 柔和青色白卡片风（参考设计稿） */
+/* seekie-rewrite — 柔和莱姆绿白卡片风（参考设计稿） */
 :root {
-  --bg: #e7f4f1;
-  --sidebar: #deefea;
-  --sidebar-active: #bfe6da;
+  --bg: #f2f7e8;
+  --sidebar: #eaf3dc;
+  --sidebar-active: #d8efb4;
   --card: #ffffff;
-  --pane: #f5faf9;
-  --ink: #1e2b2a;
-  --muted: #5f7a76;
-  --faint: #93aca8;
-  --border: #c8e0d9;
-  --accent: #0d9488;
-  --accent-dark: #0f766e;
-  --accent-soft: #d7f2ec;
-  --accent-text: #115e59;
+  --pane: #f8fbf2;
+  --ink: #26300f;
+  --muted: #6d7a52;
+  --faint: #9aa87f;
+  --border: #dde8c3;
+  --accent: #65a30d;
+  --accent-dark: #4d7c0f;
+  --accent-soft: #e7f6c8;
+  --accent-text: #3f6212;
   --danger: #e05252;
   --del-bg: #fde3e3;
   --del-ink: #b3261e;
   --ins-bg: #dcf3e2;
   --ins-ink: #137333;
-  --shadow: 0 1px 3px rgba(15, 118, 110, 0.06), 0 4px 16px rgba(15, 118, 110, 0.05);
+  --shadow: 0 1px 3px rgba(77, 124, 15, 0.06), 0 4px 16px rgba(77, 124, 15, 0.05);
   --scrollbar-w: 9px; /* 与下方 ::-webkit-scrollbar 宽度一致；卡片流预留此宽度的滚动槽，输入框右缘与卡片齐平 */
 }
 
@@ -62,7 +62,7 @@ select, input, textarea { font-family: inherit; }
   font-weight: 600;
   transition: background 0.15s;
 }
-.new-btn:hover { background: #b9e8dd; }
+.new-btn:hover { background: #d8f0ae; }
 
 .session-list { flex: 1; overflow-y: auto; min-height: 0; padding-right: 2px; }
 
@@ -286,7 +286,7 @@ select, input, textarea { font-family: inherit; }
 
 .pane {
   background: var(--pane);
-  border: 1px solid #d7eae4;
+  border: 1px solid #e2edc8;
   border-radius: 9px;
   padding: 9px 11px;
   min-width: 0;
@@ -342,7 +342,7 @@ select, input, textarea { font-family: inherit; }
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  background: #e6f5f1;
+  background: #f0f9dc;
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 7px 12px;
@@ -461,11 +461,11 @@ select, input, textarea { font-family: inherit; }
   padding: 0 24px;
   border: none;
   border-radius: 999px;
-  background: linear-gradient(135deg, #14b8a6, var(--accent-dark));
+  background: linear-gradient(135deg, #84cc16, var(--accent-dark));
   color: #fff;
   font-size: 14px;
   font-weight: 700;
-  box-shadow: 0 3px 10px rgba(13, 148, 136, 0.35);
+  box-shadow: 0 3px 10px rgba(101, 163, 13, 0.35);
 }
 .primary-btn:hover { filter: brightness(1.07); }
 .primary-btn.stopping { background: linear-gradient(135deg, #e06565, #d63f3f); box-shadow: 0 3px 10px rgba(214, 63, 63, 0.3); }
@@ -497,7 +497,7 @@ select, input, textarea { font-family: inherit; }
 .provider-pane {
   width: 262px;
   flex: 0 0 262px;
-  background: #e8f4f0;
+  background: #eff7e2;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -528,7 +528,7 @@ select, input, textarea { font-family: inherit; }
 .add-provider {
   margin-top: 10px;
   height: 38px;
-  border: 1.5px dashed #7ccabb;
+  border: 1.5px dashed #a5cf62;
   border-radius: 10px;
   background: transparent;
   color: var(--accent-text);
@@ -562,7 +562,7 @@ select, input, textarea { font-family: inherit; }
   resize: vertical;
   background: #fff;
 }
-.field input:focus, .field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.13); }
+.field input:focus, .field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(101, 163, 13, 0.13); }
 
 .key-wrap { position: relative; display: block; }
 .key-wrap input { padding-right: 40px !important; }
@@ -665,5 +665,5 @@ select, input, textarea { font-family: inherit; }
 .toast[hidden] { display: none; }
 
 ::-webkit-scrollbar { width: var(--scrollbar-w); height: var(--scrollbar-w); }
-::-webkit-scrollbar-thumb { background: #aed9cd; border-radius: 99px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb { background: #c6e29b; border-radius: 99px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }

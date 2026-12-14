@@ -745,7 +745,7 @@ def main() -> None:
         width=width,
         height=height,
         min_size=(980, 640),
-        background_color="#E7F4F1",
+        background_color="#F2F7E8",
         js_api=api,
     )
     api._window = window

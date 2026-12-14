@@ -1239,7 +1239,7 @@ function buildSessionHtml() {
     return `<table><thead><tr><th>原文 ${fmtCount(raw.length)}</th><th>重写结果 ${fmtCount(out.length)}</th></tr></thead>` +
       `<tbody><tr><td>${escapeHtmlText(raw)}</td><td>${escapeHtmlText(out)}</td></tr></tbody></table>`;
   }).join("\n");
-  return `<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<title>${escapeHtmlText(title)}</title>\n<style>\nbody { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; margin: 24px; color: #1e2b2a; }\ntable { border-collapse: collapse; width: 100%; margin: 0 0 24px; }\nth, td { border: 1px solid #c8e0d9; padding: 10px 12px; text-align: left; vertical-align: top; width: 50%; font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }\nth { background: #e6f5f1; }\n</style>\n</head>\n<body>\n${tables}\n</body>\n</html>`;
+  return `<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<title>${escapeHtmlText(title)}</title>\n<style>\nbody { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; margin: 24px; color: #26300f; }\ntable { border-collapse: collapse; width: 100%; margin: 0 0 24px; }\nth, td { border: 1px solid #dde8c3; padding: 10px 12px; text-align: left; vertical-align: top; width: 50%; font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }\nth { background: #f0f9dc; }\n</style>\n</head>\n<body>\n${tables}\n</body>\n</html>`;
 }
 
 function exportSessionHtml() {
