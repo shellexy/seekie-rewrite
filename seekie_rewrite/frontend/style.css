@@ -173,8 +173,8 @@ select, input, textarea { font-family: inherit; }
 /* 右上角悬浮目录按钮与面板（会话导航） */
 .toc-btn {
   position: fixed;
-  top: 12px;
-  right: 12px; /* 贴在右上角落，尽量不遮挡内容 */
+  top: 2px;
+  right: 2px; /* 贴在右上角落，尽量不遮挡内容 */
   z-index: 90;
   display: inline-flex;
   align-items: center;
@@ -194,11 +194,11 @@ select, input, textarea { font-family: inherit; }
 .toc-btn[hidden] { display: none; }
 .toc-panel {
   position: fixed;
-  top: 56px;
-  right: 12px;
+  top: 36px;
+  right: 2px;
   z-index: 90;
   width: min(360px, 86vw);
-  max-height: 62vh;
+  max-height: 90vh;
   display: flex;
   flex-direction: column;
   background: #fff;
@@ -499,7 +499,7 @@ select, input, textarea { font-family: inherit; }
   padding: 13px 11px;
   min-height: 0;
 }
-.pane-title { font-weight: 700; font-size: 13px; margin: 0 3px 10px; }
+.pane-title { font-weight: 700; font-size: 13px; margin: 0 8px 0; }
 .provider-list { flex: 1; overflow-y: auto; min-height: 0; }
 .provider-item {
   position: relative;
