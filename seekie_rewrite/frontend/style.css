@@ -282,6 +282,7 @@ select, input, textarea { font-family: inherit; }
 .turn-meta .gen-status { color: var(--accent-text); font-weight: 600; }
 
 .turn-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.turn-content[hidden] { display: none; } /* 单栏对比时隐藏两栏（author 的 display:grid 会盖过 UA 的 [hidden] 规则） */
 @media (max-width: 900px) { .turn-content { grid-template-columns: minmax(0, 1fr); } }
 
 .pane {
@@ -337,29 +338,18 @@ select, input, textarea { font-family: inherit; }
 /* Diff */
 .diff-wrap { display: flex; flex-direction: column; gap: 10px; }
 .diff-wrap[hidden] { display: none; }
-.diff-stats {
-  display: flex;
+/* 增删统计：放在按钮行「删除」右边并靠行尾对齐，无颜色字样，颜色本身区分增删 */
+.diff-mini-stats {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  background: #f0f9dc;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 12px;
-  font-size: 12.5px;
-}
-.diff-stats .stat-add { color: var(--ins-ink); font-weight: 600; }
-.diff-stats .stat-del { color: var(--del-ink); font-weight: 600; }
-.diff-loading { color: var(--muted); font-size: 12.5px; }
-.segmented { margin-left: auto; display: flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: #fff; }
-.segmented button {
-  border: none;
-  background: transparent;
-  padding: 5px 13px;
+  min-height: 30px;
+  margin-left: auto;
   font-size: 12.5px;
   color: var(--muted);
+  white-space: nowrap;
 }
-.segmented button.active { background: var(--accent); color: #fff; font-weight: 600; }
+.diff-mini-stats .stat-add { color: var(--ins-ink); font-weight: 600; }
+.diff-mini-stats .stat-del { color: var(--del-ink); font-weight: 600; }
 .diff-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .diff-columns.single { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 900px) { .diff-columns { grid-template-columns: minmax(0, 1fr); } }

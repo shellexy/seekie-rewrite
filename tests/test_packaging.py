@@ -56,6 +56,12 @@ class PackagingTest(unittest.TestCase):
         # 进入/退出对比时自动滚动把对比区/原卡片露出来
         self.assertIn('diffWrap.scrollIntoView({ behavior: "smooth", block: "start" })', js)
         self.assertIn('card.scrollIntoView({ behavior: "smooth", block: "start" })', js)
+        # 分栏高亮常驻两栏：fillDiffBody 按块边界切段保留分隔线；生成结束自动算（按轮次缓存）
+        self.assertIn("function fillDiffBody", js)
+        self.assertIn("computeDiffCached", js)
+        self.assertIn("diff-mini-stats", js)
+        self.assertNotIn("（绿色）", js)
+        self.assertNotIn("（红色）", js)
 
     def test_frontend_head_toc_and_counts(self):
         html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")

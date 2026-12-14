@@ -718,86 +718,81 @@ function renderTurnCard(turn) {
   const content = el("div", "turn-content", null);
   content.append(left.pane, right.pane);
 
-  // Diff 容器（默认隐藏）
+  // Diff：左右分栏高亮常驻在「原文 / 重写结果」两栏内（生成结束后自动计算），
+  // 「对比差异」按钮只在分栏与单栏混合之间切换。单栏容器默认隐藏。
   const diffWrap = el("div", "diff-wrap");
   diffWrap.hidden = true;
-  const stats = el("div", "diff-stats");
-  const statsText = el("span", "", "正在计算差异…");
-  statsText.className = "diff-loading";
-  const segmented = el("div", "segmented");
-  const splitBtn = el("button", "active", "左右分栏对比");
-  const inlineBtn = el("button", "", "单栏混合对比");
-  segmented.append(splitBtn, inlineBtn);
-  stats.append(statsText, segmented);
-  const diffColumns = el("div", "diff-columns");
-  diffWrap.append(stats, diffColumns);
+  const diffColumns = el("div", "diff-columns single");
+  diffWrap.appendChild(diffColumns);
 
   card.append(content, diffWrap);
 
-  let diffMode = "off"; // off | split | inline
+  let diffMode = "off"; // off=两栏分栏高亮（常驻） | "inline"=单栏混合对比
   let diffData = null; // {segments, added, deleted}
+  const diffStatsEl = el("span", "diff-mini-stats", null);
 
-  function renderDiff() {
+  function updateDiffStats() {
     if (!diffData) return;
-    statsText.className = "";
-    statsText.innerHTML = "";
-    const add = el("span", "stat-add", `新增 ${diffData.added} 字（绿色）`);
-    const del = el("span", "stat-del", `删减 ${diffData.deleted} 字（红色）`);
-    statsText.append(add, document.createTextNode(" · "), del);
-    splitBtn.classList.toggle("active", diffMode === "split");
-    inlineBtn.classList.toggle("active", diffMode === "inline");
+    diffStatsEl.innerHTML = "";
+    diffStatsEl.append(
+      el("span", "stat-add", `新增 ${diffData.added} 字`),
+      document.createTextNode(" · "),
+      el("span", "stat-del", `删减 ${diffData.deleted} 字`),
+    );
+  }
 
+  // 分栏高亮渲染进已有两栏栏体，并保留切块分隔线
+  function renderSplitDiff() {
+    if (!diffData) return;
+    fillDiffBody(left.body, diffData.segments, true, false, turn.block_spans, "in");
+    fillDiffBody(right.body, diffData.segments, false, true, turn.block_spans, "out");
+  }
+
+  function renderInlineDiff() {
+    if (!diffData) return;
     diffColumns.innerHTML = "";
-    diffColumns.classList.toggle("single", diffMode === "inline");
-    if (diffMode === "split") {
-      diffColumns.append(
-        makeDiffPane("原文", diffData.segments, true, false, () => turn.raw_input, "复制原文").pane,
-        makeDiffPane("重写后文字", diffData.segments, false, true, () => turn.output, "复制结果").pane,
-      );
-    } else {
-      const p = makeDiffPane("对比", diffData.segments, true, true);
-      attachPaneContextMenu(p.pane, p.body, () => p.body.innerText, "复制可见文本");
-      diffColumns.appendChild(p.pane);
-    }
+    const p = makeDiffPane("对比", diffData.segments, true, true);
+    attachPaneContextMenu(p.pane, p.body, () => p.body.innerText, "复制可见文本");
+    diffColumns.appendChild(p.pane);
     diffColumns.querySelectorAll(".expand-btn").forEach((b) => wireExpand(card, b));
     syncExpandLabels(card);
   }
 
+  async function ensureDiff() {
+    if (diffData) return diffData;
+    diffData = await computeDiffCached(turn);
+    updateDiffStats();
+    renderSplitDiff();
+    if (diffMode === "inline") renderInlineDiff();
+    return diffData;
+  }
+  // 生成结束（本卡由 loadTurns 渲染）/历史卡片挂载后自动计算；失败就保持纯文本两栏，不打扰
+  ensureDiff().catch(() => {});
+
   async function toggleDiff() {
-    if (diffMode !== "off") {
+    if (diffMode === "inline") {
       diffMode = "off";
       diffWrap.hidden = true;
       content.hidden = false;
       diffBtn.textContent = "对比差异";
-      // 退出对比后把原卡片滚回可视区域顶部
+      // 退出单栏后把原卡片滚回可视区域顶部
       card.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
-    diffMode = "split";
+    try {
+      await ensureDiff();
+    } catch (err) {
+      toast(`差异计算失败：${err.message}`);
+      return;
+    }
+    diffMode = "inline";
     diffWrap.hidden = false;
     content.hidden = true;
     diffBtn.textContent = "退出对比";
-    if (!diffData) {
-      statsText.className = "diff-loading";
-      statsText.textContent = "正在计算差异…";
-      try {
-        diffData = await computeDiff(turn.raw_input, turn.output);
-      } catch (err) {
-        toast(`差异计算失败：${err.message}`);
-        diffMode = "off";
-        diffWrap.hidden = true;
-        content.hidden = false;
-        diffBtn.textContent = "对比差异";
-        return;
-      }
-    }
-    renderDiff();
-    // 「对比差异」按钮在卡片底部，把对比区滚到可视区域顶部，避免点完看不到对比结果
+    renderInlineDiff();
+    // 「对比差异」按钮在卡片底部，把单栏对比区滚到可视区域顶部
     diffWrap.scrollIntoView({ behavior: "smooth", block: "start" });
   }
-
-  splitBtn.addEventListener("click", () => { diffMode = "split"; renderDiff(); });
-  inlineBtn.addEventListener("click", () => { diffMode = "inline"; renderDiff(); });
 
   const actions = el("div", "turn-actions");
   const diffBtn = actionButton("对比差异", toggleDiff);
@@ -822,9 +817,60 @@ function renderTurnCard(turn) {
         syncHeader();
       } catch (err) { toast(`删除失败：${err.message}`); }
     }, true),
+    diffStatsEl, // 增删统计在「删除」右边（靠行尾对齐，见 .diff-mini-stats）
   );
   card.appendChild(actions);
   return card;
+}
+
+// 把 diff segments 渲染进已有栏体，并保留切块分隔线：按该栏的可见字符坐标，
+// 在重写块边界处把片段切开插入分隔线（分隔线仅视觉；左栏可见文本拼起来即原文、右栏即输出，
+// 所以块边界坐标可直接对应渲染位置）。spans 为 null 时不插分隔线（单栏模式）。
+function fillDiffBody(body, segments, showDel, showIns, spans, side) {
+  body.textContent = "";
+  const isVisible = (op) => op === 0 || (op === -1 && showDel) || (op === 1 && showIns);
+  const total = segments.reduce((n, [op, t]) => (isVisible(op) ? n + t.length : n), 0);
+  let bounds = [];
+  if (spans) {
+    spans.forEach((span, i) => {
+      if (span.k === "rewrite" && i < spans.length - 1) {
+        const end = side === "in" ? span.i1 : span.o1;
+        if (end > 0 && end < total && !bounds.includes(end)) bounds.push(end);
+      }
+    });
+    bounds.sort((a, b) => a - b);
+  }
+  const frag = document.createDocumentFragment();
+  const emit = (op, text) => {
+    if (!text) return;
+    if (op === -1) frag.appendChild(el("span", "diff-del", text));
+    else if (op === 1) frag.appendChild(el("span", "diff-ins", text));
+    else frag.appendChild(document.createTextNode(text));
+  };
+  let pos = 0;
+  let bi = 0;
+  for (const [op, text] of segments) {
+    if (!isVisible(op)) continue;
+    let rest = text;
+    while (rest.length) {
+      const b = bi < bounds.length ? bounds[bi] : Infinity;
+      const room = b - pos;
+      if (room <= 0) { frag.appendChild(chunkSeparator()); bi += 1; continue; }
+      if (rest.length <= room) {
+        emit(op, rest);
+        pos += rest.length;
+        rest = "";
+        if (pos === b) { frag.appendChild(chunkSeparator()); bi += 1; }
+      } else {
+        emit(op, rest.slice(0, room));
+        rest = rest.slice(room);
+        pos += room;
+        frag.appendChild(chunkSeparator());
+        bi += 1;
+      }
+    }
+  }
+  body.appendChild(frag);
 }
 
 function makeDiffPane(title, segments, showDel, showIns, getAllText = null, copyAllLabel = null) {
@@ -880,6 +926,19 @@ function computeDiff(oldText, newText) {
     diffPending.set(id, { resolve, reject });
     diffWorker.postMessage({ id, oldText, newText });
   });
+}
+
+// 按轮次缓存 diff 结果（Promise 去重）：分栏高亮常驻后卡片重挂载（切会话回来）不重算
+const diffCache = new Map();
+function computeDiffCached(turn) {
+  if (!turn || !turn.id) return computeDiff(turn.raw_input, turn.output);
+  let p = diffCache.get(turn.id);
+  if (!p) {
+    p = computeDiff(turn.raw_input, turn.output);
+    diffCache.set(turn.id, p);
+    p.catch(() => diffCache.delete(turn.id));
+  }
+  return p;
 }
 
 /* ---------------- 流式重写 ---------------- */
