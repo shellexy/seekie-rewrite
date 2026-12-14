@@ -106,19 +106,19 @@ class ParseBlocksTest(unittest.TestCase):
     def test_tail_block_borrows_line_from_previous(self):
         l1 = "字" * 500 + "\n"  # ~300 token
         l2 = "文" * 334 + "\n"  # ~200 token
-        l3 = "语" * 100 + "\n"  # ~60 token（打包后尾块）
+        l3 = "语" * 50 + "\n"  # ~30 token（打包后尾块不足 60，触发借行）
         text = l1 + l2 + l3
         blocks = self.assert_invariants(text)
         rewrites = [b for b in blocks if b.is_rewrite]
         self.assertEqual(len(rewrites), 2)
         self.assertGreaterEqual(rewrites[0].estimated_tokens, 200)
-        self.assertGreaterEqual(rewrites[-1].estimated_tokens, 100)
+        self.assertGreaterEqual(rewrites[-1].estimated_tokens, 60)
         self.assertTrue(rewrites[-1].text.startswith("文"))  # 尾块借到了前一块的最后一行
 
     def test_short_text_not_rewritten(self):
         for text in [
             "短短一句话。\n",
-            "这是一段大约五十个字左右的简短文本，用于测试不足一百token时是否原样返回。\n",
+            "这是一段大约五十个字左右的简短文本，用于测试不足六十token时是否原样返回。\n",
         ]:
             blocks = parse_blocks(text)
             self.assertEqual("".join(b.text for b in blocks), text)
