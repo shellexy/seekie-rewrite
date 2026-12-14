@@ -379,6 +379,19 @@ class _Handler(BaseHTTPRequestHandler):
             elif preset_name:
                 store.update_session(session_id, preset_name=preset_name)
 
+            # 块边界 spans：每块输入/输出字符偏移（供前端渲染块分隔线，纯视觉）
+            spans = []
+            _in_off = 0
+            _out_off = 0
+            for _blk, _out_part in zip(blocks, output_parts):
+                spans.append({
+                    "k": _blk.kind,
+                    "i0": _in_off, "i1": _in_off + len(_blk.text),
+                    "o0": _out_off, "o1": _out_off + len(_out_part),
+                })
+                _in_off += len(_blk.text)
+                _out_off += len(_out_part)
+
             turn = store.add_turn(
                 session_id=session_id,
                 prompt=prompt,
@@ -390,6 +403,7 @@ class _Handler(BaseHTTPRequestHandler):
                 elapsed_ms=elapsed_ms,
                 log_offset=log_offset,
                 log_length=log_length,
+                block_spans=spans,
             )
             self._sse_send(
                 "done",

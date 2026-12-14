@@ -273,11 +273,16 @@ class Store:
                     top_p REAL,
                     elapsed_ms INTEGER,
                     created_at TEXT NOT NULL,
-                    deleted INTEGER NOT NULL DEFAULT 0
+                    deleted INTEGER NOT NULL DEFAULT 0,
+                    block_spans TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
                 """
             )
+            # 迁移：旧库 turns 表补 block_spans 列（块边界 spans 的 JSON，旧记录为 NULL）
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(turns)")}
+            if "block_spans" not in cols:
+                conn.execute("ALTER TABLE turns ADD COLUMN block_spans TEXT")
 
     def create_session(self, title: str = "新会话", preset_name: str = "") -> dict:
         sid = _new_id()
@@ -356,6 +361,7 @@ class Store:
         elapsed_ms: int,
         log_offset: int | None,
         log_length: int | None,
+        block_spans: list | None = None,
     ) -> dict:
         tid = _new_id()
         now = _now_iso()
@@ -363,11 +369,12 @@ class Store:
             conn.execute(
                 """
                 INSERT INTO turns(id,session_id,log_offset,log_length,prompt,raw_input,output,
-                                  model,temp,top_p,elapsed_ms,created_at,deleted)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0)
+                                  model,temp,top_p,elapsed_ms,created_at,deleted,block_spans)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?)
                 """,
                 (tid, session_id, log_offset, log_length, prompt, raw_input, output,
-                 model, temp, top_p, elapsed_ms, now),
+                 model, temp, top_p, elapsed_ms, now,
+                 json.dumps(block_spans, ensure_ascii=False) if block_spans is not None else None),
             )
             conn.execute(
                 "UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id)
@@ -380,10 +387,21 @@ class Store:
                 )
         return self.get_turn(tid) or {}
 
+    @staticmethod
+    def _turn_dict(row) -> dict:
+        d = dict(row)
+        raw = d.get("block_spans")
+        if isinstance(raw, str):
+            try:
+                d["block_spans"] = json.loads(raw)
+            except Exception:
+                d["block_spans"] = None
+        return d
+
     def get_turn(self, turn_id: str) -> dict | None:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM turns WHERE id=?", (turn_id,)).fetchone()
-        return dict(row) if row else None
+        return self._turn_dict(row) if row else None
 
     def list_turns(self, session_id: str) -> list[dict]:
         with self._lock, self._connect() as conn:
@@ -395,7 +413,7 @@ class Store:
                 """,
                 (session_id,),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._turn_dict(r) for r in rows]
 
     def delete_turn(self, turn_id: str) -> bool:
         """软删除单轮展示记录；log.jsonl 不动。"""

@@ -188,6 +188,16 @@ class RewriteFlowTest(ServerTestBase):
         self.assertEqual(turns[0]["log_offset"], 0)
         self.assertEqual(turns[0]["log_length"], len(lines[0].encode("utf-8")) + 1)
 
+        # block_spans：输入/输出两个维度都完整划分原文与输出，kind 与切块一致
+        spans = turns[0]["block_spans"]
+        self.assertIsNotNone(spans)
+        self.assertEqual([s["k"] for s in spans], [b.kind for b in parse_blocks(text)])
+        self.assertEqual("".join(text[s["i0"]:s["i1"]] for s in spans), text)
+        self.assertEqual("".join(expected[s["o0"]:s["o1"]] for s in spans), expected)
+        for s in spans:
+            if s["k"] == "rewrite":
+                self.assertEqual(expected[s["o0"]:s["o1"]], "【改】" + text[s["i0"]:s["i1"]])
+
     def test_sessions_and_soft_delete_keep_log(self):
         status, raw = self.request("POST", "/api/sessions", {"title": "新会话", "preset_name": "商务严谨"})
         self.assertEqual(status, 201, raw)
@@ -362,6 +372,29 @@ class StoreTest(unittest.TestCase):
             v2["default_temp"] = 0.5
             store.config_path.write_text(json.dumps(v2), encoding="utf-8")
             self.assertEqual(store.load_config()["default_temp"], 0.5)
+
+    def test_block_spans_column_migrated_and_roundtrip(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "cfg"
+            store = Store(cfg)
+            # 模拟旧库：删掉新列后重新打开 Store 应自动补列
+            conn = sqlite3.connect(store.db_path)
+            conn.execute("ALTER TABLE turns DROP COLUMN block_spans")
+            conn.commit()
+            conn.close()
+            store2 = Store(cfg)
+            sess = store2.create_session(title="t")
+            spans = [{"k": "rewrite", "i0": 0, "i1": 5, "o0": 0, "o1": 5}]
+            turn = store2.add_turn(
+                session_id=sess["id"], prompt="p", raw_input="原文abc", output="输出xyz",
+                model="m", temp=1.0, top_p=0.9, elapsed_ms=1, log_offset=0, log_length=1,
+                block_spans=spans,
+            )
+            self.assertEqual(store2.get_turn(turn["id"])["block_spans"], spans)
+            listed = store2.list_turns(sess["id"])
+            self.assertEqual(listed[0]["block_spans"], spans)
 
 
 if __name__ == "__main__":

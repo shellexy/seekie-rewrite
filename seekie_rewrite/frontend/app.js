@@ -605,7 +605,36 @@ function fmtCount(n) {
   return `${Number(n || 0).toLocaleString()} 字`;
 }
 
-function makePane(title, bodyText) {
+function chunkSeparator(label) {
+  const sep = el("div", "chunk-sep");
+  sep.setAttribute("aria-hidden", "true");
+  sep.appendChild(el("span", "chunk-sep-label", label));
+  return sep;
+}
+
+// 按 spans 把文本切成文本节点 + 分隔线（纯视觉，不改变文本内容本身）；
+// 分隔线只出现在重写块之后（最后一个块除外），编号为重写块序号。
+function segmentBody(body, text, spans, side) {
+  body.textContent = "";
+  let rewriteNo = 0;
+  spans.forEach((span, i) => {
+    const start = side === "in" ? span.i0 : span.o0;
+    const end = side === "in" ? span.i1 : span.o1;
+    body.appendChild(document.createTextNode(String(text).slice(start, end)));
+    if (span.k === "rewrite") {
+      rewriteNo += 1;
+      if (i < spans.length - 1) body.appendChild(chunkSeparator(`第${rewriteNo}块`));
+    }
+  });
+}
+
+function panePlainText(body) {
+  const clone = body.cloneNode(true);
+  clone.querySelectorAll(".chunk-sep").forEach((s) => s.remove());
+  return clone.textContent;
+}
+
+function makePane(title, bodyText, spans = null, side = null) {
   const pane = el("div", "pane");
   const head = el("div", "pane-head");
   head.appendChild(el("span", "pane-title", title));
@@ -615,7 +644,8 @@ function makePane(title, bodyText) {
   expandBtn.type = "button";
   head.appendChild(expandBtn);
   const body = el("div", "pane-body");
-  if (bodyText != null) body.textContent = bodyText;
+  if (spans && side) segmentBody(body, bodyText || "", spans, side);
+  else if (bodyText != null) body.textContent = bodyText;
   pane.append(head, body);
   return { pane, body, expandBtn, countEl };
 }
@@ -677,8 +707,8 @@ function renderTurnCard(turn) {
     ` · ${fmtDateTime(turn.created_at)}` + fmtElapsed(turn.elapsed_ms);
   card.appendChild(el("div", "turn-meta", metaText));
 
-  const left = makePane("原文", turn.raw_input);
-  const right = makePane("重写结果", turn.output);
+  const left = makePane("原文", turn.raw_input, turn.block_spans, "in");
+  const right = makePane("重写结果", turn.output, turn.block_spans, "out");
   wireExpand(card, left.expandBtn);
   wireExpand(card, right.expandBtn);
   attachPaneContextMenu(left.pane, left.body, () => turn.raw_input, "复制原文");
@@ -939,14 +969,25 @@ async function startRewrite(opts = {}) {
   updateJobStatus();
 
   let pending = "";
+  let totalOutLen = 0;
+  let streamBlocks = [];
+  let rewriteSepNo = 0;
   function appendOut(text) {
     tempCard.outNode.appendData(text);
-    tempCard.outCount.textContent = fmtCount(tempCard.outNode.data.length);
+    totalOutLen += text.length;
+    tempCard.outCount.textContent = fmtCount(totalOutLen);
     // 收起状态下结果栏限高滚动：流式期间自动贴底，正在输出的内容始终可见
     if (tempCard.card.classList.contains("collapsed")) {
       const body = tempCard.outBody;
       body.scrollTop = body.scrollHeight;
     }
+  }
+  function insertChunkSeparator() {
+    rewriteSepNo += 1;
+    tempCard.outBody.appendChild(chunkSeparator(`第${rewriteSepNo}块`));
+    const node = document.createTextNode("");
+    tempCard.outBody.appendChild(node);
+    tempCard.outNode = node;
   }
   const flushTimer = setInterval(() => {
     if (pending) {
@@ -1008,6 +1049,16 @@ async function startRewrite(opts = {}) {
           job.progress = `共 ${data.total_blocks} 块`;
           tempCard.status.textContent = ` · 生成中（共 ${data.total_blocks} 块）`;
           updateJobStatus();
+          streamBlocks = Array.isArray(data.blocks) ? data.blocks : [];
+          if (streamBlocks.length) {
+            let off = 0;
+            const inSpans = streamBlocks.map((b) => {
+              const span = { k: b.kind, i0: off, i1: off + (b.chars || 0) };
+              off += b.chars || 0;
+              return span;
+            });
+            segmentBody(tempCard.leftBody, text, inSpans, "in");
+          }
         } else if (event === "block_start") {
           if (data.kind === "rewrite") {
             job.progress = `第 ${data.index + 1}/${data.total} 块`;
@@ -1018,6 +1069,10 @@ async function startRewrite(opts = {}) {
           pending += data.text || "";
         } else if (event === "block_done") {
           flushNow();
+          const blk = streamBlocks[data.index];
+          if (blk && blk.kind === "rewrite" && data.index < streamBlocks.length - 1) {
+            insertChunkSeparator();
+          }
         } else if (event === "done") {
           doneData = data;
           streamFinished = true;
@@ -1074,14 +1129,14 @@ function renderStreamingCard(rawText, model, temp, topP, presetName, onStop = nu
   wireExpand(card, left.expandBtn);
   wireExpand(card, right.expandBtn);
   attachPaneContextMenu(left.pane, left.body, () => rawText, "复制原文");
-  attachPaneContextMenu(right.pane, right.body, () => outNode.data, "复制结果");
+  attachPaneContextMenu(right.pane, right.body, () => panePlainText(right.body), "复制结果");
   const content = el("div", "turn-content");
   content.append(left.pane, right.pane);
   const actions = el("div", "turn-actions");
   const stopBtn = actionButton("■ 停止生成", () => { if (onStop) onStop(); }, true);
   actions.appendChild(stopBtn);
   card.append(meta, content, actions);
-  return { card, outNode, outBody: right.body, outCount: right.countEl, status, stopBtn };
+  return { card, outNode, outBody: right.body, outCount: right.countEl, leftBody: left.body, status, stopBtn };
 }
 
 function parseSseBlock(block) {

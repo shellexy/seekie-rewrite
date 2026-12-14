@@ -60,6 +60,7 @@ class PackagingTest(unittest.TestCase):
         self.assertIn('id="streamStatus"', html)  # 流式状态移到输入区
         self.assertIn("set_window_title", js)  # 标题同步桥接调用
         self.assertIn("pane-count", js)  # 卡片标题右侧字数
+        self.assertIn("chunk-sep", js)  # 块边界视觉分隔线（仅视觉）
 
     def test_frontend_inside_package(self):
         self.assertTrue((FRONTEND_DIR / "index.html").is_file())

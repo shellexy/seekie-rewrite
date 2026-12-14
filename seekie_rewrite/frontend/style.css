@@ -294,6 +294,11 @@ select, input, textarea { font-family: inherit; }
 .pane-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .pane-title { font-weight: 700; font-size: 13px; }
 .pane-count { margin-right: auto; color: var(--muted); font-size: 13px; font-weight: 400; white-space: nowrap; } /* 与标题同字号，高度齐平 */
+
+/* 块边界分隔线（仅视觉，不影响文本内容；user-select 关避免复制时带入标号） */
+.chunk-sep { display: flex; align-items: center; gap: 8px; margin: 10px 0; color: var(--faint); font-size: 11px; user-select: none; pointer-events: none; }
+.chunk-sep::before, .chunk-sep::after { content: ""; flex: 1; border-top: 1px dashed var(--border); }
+.chunk-sep-label { white-space: nowrap; }
 .expand-btn {
   border: none;
   background: transparent;
