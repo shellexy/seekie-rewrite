@@ -49,6 +49,8 @@ let config = null;
 let sessions = [];
 let currentSessionId = null;
 let currentTurns = [];
+// 各会话在切换时的主界面滚动位置（仅页面存活期；切走前保存、切回时恢复，从没看过则在顶部）
+const sessionScroll = new Map();
 // 并发重写任务：key -> {sessionId, abortCtrl, jobId, stopRequested, card, statusEl, stopBtn, progress}
 const activeJobs = new Map();
 let jobSeq = 0;
@@ -575,6 +577,8 @@ async function createAndSelectSession() {
 }
 
 async function selectSession(id) {
+  // 先记住离开的会话当前滚到哪儿，切回时再恢复
+  if (currentSessionId) sessionScroll.set(currentSessionId, els.cardFlow.scrollTop);
   currentSessionId = id;
   showRewriteView();
   // 若该会话存有预设名且下拉中存在，同步到预设选择
@@ -587,6 +591,8 @@ async function selectSession(id) {
   syncHeader();
   await loadTurns();
   renderStreamingCards();
+  // 恢复该会话上次离开时的滚动位置（从未访问过的会话默认在顶部）
+  if (currentSessionId === id) els.cardFlow.scrollTop = sessionScroll.get(id) || 0;
 }
 
 document.addEventListener("click", (e) => {
@@ -763,6 +769,8 @@ function renderTurnCard(turn) {
       diffWrap.hidden = true;
       content.hidden = false;
       diffBtn.textContent = "对比差异";
+      // 退出对比后把原卡片滚回可视区域顶部
+      card.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
     diffMode = "split";
@@ -784,6 +792,8 @@ function renderTurnCard(turn) {
       }
     }
     renderDiff();
+    // 「对比差异」按钮在卡片底部，把对比区滚到可视区域顶部，避免点完看不到对比结果
+    diffWrap.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   splitBtn.addEventListener("click", () => { diffMode = "split"; renderDiff(); });

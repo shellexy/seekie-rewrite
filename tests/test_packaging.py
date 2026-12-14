@@ -50,6 +50,12 @@ class PackagingTest(unittest.TestCase):
         self.assertIn('"turn-card streaming collapsed"', js)
         # 收起时流式追加后结果栏自动贴底
         self.assertIn("body.scrollTop = body.scrollHeight", js)
+        # 按会话记住主滚动位置：切走前保存、切回时恢复
+        self.assertIn("sessionScroll.set(currentSessionId, els.cardFlow.scrollTop)", js)
+        self.assertIn("els.cardFlow.scrollTop = sessionScroll.get(id) || 0", js)
+        # 进入/退出对比时自动滚动把对比区/原卡片露出来
+        self.assertIn('diffWrap.scrollIntoView({ behavior: "smooth", block: "start" })', js)
+        self.assertIn('card.scrollIntoView({ behavior: "smooth", block: "start" })', js)
 
     def test_frontend_head_toc_and_counts(self):
         html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
