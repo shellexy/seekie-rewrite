@@ -163,7 +163,7 @@ select, input, textarea { font-family: inherit; }
 .side-bottom:hover, .side-bottom.active { background: rgba(255, 255, 255, 0.55); }
 
 /* ---------- 主区 ---------- */
-#main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px 20px 14px; }
+#main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 0 14px 8px; }
 .view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .view[hidden] { display: none; }
 
@@ -174,7 +174,7 @@ select, input, textarea { font-family: inherit; }
 .toc-btn {
   position: fixed;
   top: 2px;
-  right: 2px; /* 贴在右上角落，尽量不遮挡内容 */
+  right: 8px; /* 贴在右上角落，尽量不遮挡内容 */
   z-index: 90;
   display: inline-flex;
   align-items: center;
@@ -195,7 +195,7 @@ select, input, textarea { font-family: inherit; }
 .toc-panel {
   position: fixed;
   top: 36px;
-  right: 2px;
+  right: 8px;
   z-index: 90;
   width: min(360px, 86vw);
   max-height: 90vh;
@@ -253,7 +253,7 @@ select, input, textarea { font-family: inherit; }
 
 /* overflow-y: scroll + scrollbar-gutter: 滚动槽常驻，卡片宽度不随滚动条出现/消失变化；
    两侧不再加内边距，卡片边框与下方输入框（composer）左右对齐（composer 右内缩一个滚动槽宽） */
-.card-flow { flex: 1; overflow-y: scroll; scrollbar-gutter: stable; min-height: 0; padding: 2px 0 8px; display: flex; flex-direction: column; gap: 14px; border-radius: 16px; } /* 滚动区域圆角：滚动条端部与卡片阴影在四角处圆角裁剪 */
+.card-flow { flex: 1; overflow-y: scroll; scrollbar-gutter: stable; min-height: 0; padding: 2px 0 8px; display: flex; flex-direction: column; gap: 14px; border-radius: 0 0 16px 16px; } /* 滚动区域圆角：滚动条端部与卡片阴影在下方圆角裁剪 */
 .cards-stack { display: flex; flex-direction: column; gap: 14px; }
 .cards-stack:empty { display: none; }
 .empty-state[hidden] { display: none !important; }
