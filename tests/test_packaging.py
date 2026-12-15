@@ -52,13 +52,18 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("body.scrollTop = body.scrollHeight", js)
         # 按会话记住主滚动位置：切走前保存、切回时恢复
         self.assertIn("sessionScroll.set(currentSessionId, els.cardFlow.scrollTop)", js)
-        self.assertIn("els.cardFlow.scrollTop = sessionScroll.get(id) || 0", js)
+        self.assertIn("sessionScroll.get(id)", js)
+        self.assertIn("flow.scrollTop = target", js)
         # 进入/退出对比、目录跳转时以模型信息栏对齐主界面顶部（而非卡片边框顶部）
         self.assertIn("function scrollCardMetaToTop", js)
         self.assertIn('card.querySelector(".turn-meta")', js)
         self.assertNotIn('card.scrollIntoView({ behavior: "smooth", block: "start" })', js)
         self.assertNotIn('diffWrap.scrollIntoView({ behavior: "smooth", block: "start" })', js)
         self.assertNotIn('target.scrollIntoView({ behavior: "smooth", block: "start" })', js)
+        # 最后一卡贴顶：临时补足底部内边距让目标位置可达，手动滚动/切会话时收起
+        self.assertIn("metaAlignPadApplied", js)
+        self.assertIn("metaAlignSpacer", js)
+        self.assertIn("clearMetaAlignPad", js)
         # 收起卡最大高度占满主界面可视高度（100cqh），不再固定 320px
         css = (FRONTEND_DIR / "style.css").read_text(encoding="utf-8")
         self.assertIn("100cqh", css)

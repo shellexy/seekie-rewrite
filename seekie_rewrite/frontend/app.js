@@ -577,8 +577,9 @@ async function createAndSelectSession() {
 }
 
 async function selectSession(id) {
-  // 先记住离开的会话当前滚到哪儿，切回时再恢复
+  // 先记住离开的会话当前滚到哪儿，切回时再恢复；贴顶临时补足随会话切换收起
   if (currentSessionId) sessionScroll.set(currentSessionId, els.cardFlow.scrollTop);
+  clearMetaAlignPad();
   currentSessionId = id;
   showRewriteView();
   // 若该会话存有预设名且下拉中存在，同步到预设选择
@@ -591,8 +592,18 @@ async function selectSession(id) {
   syncHeader();
   await loadTurns();
   renderStreamingCards();
-  // 恢复该会话上次离开时的滚动位置（从未访问过的会话默认在顶部）
-  if (currentSessionId === id) els.cardFlow.scrollTop = sessionScroll.get(id) || 0;
+  // 恢复该会话上次离开时的滚动位置（从未访问过的会话默认在顶部）；
+  // 若该位置是靠临时底部内边距才可达的 meta 贴顶位，补足后再恢复
+  if (currentSessionId === id) {
+    const flow = els.cardFlow;
+    const target = sessionScroll.get(id) || 0;
+    flow.scrollTop = target;
+    const maxScroll = flow.scrollHeight - flow.clientHeight;
+    if (target > maxScroll + 1) {
+      applyMetaAlignPad(target - maxScroll);
+      flow.scrollTop = target;
+    }
+  }
 }
 
 document.addEventListener("click", (e) => {
@@ -665,11 +676,41 @@ function syncExpandLabels(card) {
 }
 
 // 自动滚动到卡片时，以卡片上的模型信息栏（.turn-meta）对齐主界面（#cardFlow）顶部，
-// 而不是卡片边框顶部（卡片上内边距会让信息栏离顶部有一截）
+// 而不是卡片边框顶部（卡片上内边距会让信息栏离顶部有一截）。
+// 最后一张卡贴顶时内容总高不够、浏览器会把 scrollTop 夹住：先在流尾临时放一个
+// 空白 spacer 把可滚区域补足到目标位置（不能改 .card-flow 的 padding-bottom：
+// 那会缩小容器内容盒，让收起卡的 100cqh 跟着缩短）；补足仅在本次贴顶有效，
+// 用户手动滚动（滚轮/触摸）或切会话时收起，不常驻留白
+// （切回该会话恢复 meta 贴顶位置时再补足，见 selectSession 的恢复分支）。
+let metaAlignPadApplied = false;
+let metaAlignSpacer = null;
+function clearMetaAlignPad() {
+  if (metaAlignSpacer) metaAlignSpacer.style.height = "0px";
+  metaAlignPadApplied = false;
+}
+function applyMetaAlignPad(extraPx) {
+  if (!metaAlignSpacer) {
+    metaAlignSpacer = document.createElement("div");
+    metaAlignSpacer.style.flex = "none";
+    metaAlignSpacer.style.height = "0px";
+    els.cardFlow.appendChild(metaAlignSpacer);
+  }
+  metaAlignSpacer.style.height = `${Math.max(0, extraPx)}px`;
+  metaAlignPadApplied = true;
+}
+els.cardFlow.addEventListener("wheel", clearMetaAlignPad, { passive: true });
+els.cardFlow.addEventListener("touchmove", clearMetaAlignPad, { passive: true });
 function scrollCardMetaToTop(card) {
   if (!card) return;
-  const meta = card.querySelector(".turn-meta");
-  (meta || card).scrollIntoView({ behavior: "smooth", block: "start" });
+  const meta = card.querySelector(".turn-meta") || card;
+  clearMetaAlignPad(); // 回到自然布局再测量
+  const flow = els.cardFlow;
+  const flowRect = flow.getBoundingClientRect();
+  const metaRect = meta.getBoundingClientRect();
+  const desired = flow.scrollTop + (metaRect.top - flowRect.top);
+  const deficit = desired - (flow.scrollHeight - flow.clientHeight);
+  if (deficit > 0) applyMetaAlignPad(deficit + 2);
+  meta.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function updateEmptyState() {
