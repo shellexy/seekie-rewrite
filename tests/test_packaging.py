@@ -48,8 +48,8 @@ class PackagingTest(unittest.TestCase):
         # 卡片（完成态与流式态）默认带 collapsed 类，按钮初始文案为「展开」
         self.assertIn('"turn-card collapsed"', js)
         self.assertIn('"turn-card streaming collapsed"', js)
-        # 收起时流式追加后结果栏自动贴底
-        self.assertIn("body.scrollTop = body.scrollHeight", js)
+        # 收起时流式追加后统一滚动区跟随输出光标（而非无条件滚到底）
+        self.assertIn("ensureCursorVisible", js)
         # 按会话记住主滚动位置：切走前保存、切回时恢复
         self.assertIn("sessionScroll.set(currentSessionId, els.cardFlow.scrollTop)", js)
         self.assertIn("sessionScroll.get(id)", js)
@@ -69,8 +69,13 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("100cqh", css)
         self.assertIn(".turn-card.collapsed {", css)
         self.assertNotIn("max-height: 320px", css)
-        # 分栏高亮常驻两栏：fillDiffBody 按块边界切段保留分隔线；生成结束自动算（按轮次缓存）
-        self.assertIn("function fillDiffBody", js)
+        # 分栏高亮常驻两栏：按 chunk-group 切片渲染；生成结束自动算（按轮次缓存）
+        self.assertIn("function fillGroupsFromDiff", js)
+        self.assertIn("function makeUnifiedPane", js)
+        self.assertIn("subgrid", css)
+        self.assertIn(".chunk-group", css)
+        self.assertIn(".merged-head", css)
+        self.assertNotIn("chunk-sep", css)
         self.assertIn("computeDiffCached", js)
         self.assertIn("diff-mini-stats", js)
         self.assertNotIn("（绿色）", js)
@@ -87,7 +92,8 @@ class PackagingTest(unittest.TestCase):
         self.assertIn('id="streamStatus"', html)  # 流式状态移到输入区
         self.assertIn("set_window_title", js)  # 标题同步桥接调用
         self.assertIn("pane-count", js)  # 卡片标题右侧字数
-        self.assertIn("chunk-sep", js)  # 块边界视觉分隔线（仅视觉）
+        self.assertIn("chunk-group", js)  # 切块分组（组间 border-top 虚线仅视觉）
+        self.assertNotIn("chunk-sep", js)
         # 导出走 Blob 下载：启动时开启 pywebview 下载处理（弹原生保存框）
         self.assertIn("ALLOW_DOWNLOADS", (ROOT / "seekie_rewrite" / "app.py").read_text(encoding="utf-8"))
 

@@ -65,9 +65,9 @@ pip install . --break-system-packages      # 安装到 ~/.local/bin/seekie-rewri
 ### 前端
 
 * 无构建、原生 JS；新功能不要引入框架/包管理器。
-* Diff 在 Web Worker 里算（`diff_cleanupSemantic()` 直接调用、就地修改 mutation 返回 `undefined`，不要把它当返回值用）；流式期间不算，生成结束/历史卡片挂载后自动算并把分栏高亮（`fillDiffBody`）常驻渲染进原文/结果两栏（保留切块分隔线）、按轮次缓存不重算；「对比差异」按钮只切换单栏混合对比，增删统计紧跟在按钮行「删除」右边（文案不带"（绿色）/（红色）"字样）。
+* Diff 在 Web Worker 里算（`diff_cleanupSemantic()` 直接调用、就地修改 mutation 返回 `undefined`，不要把它当返回值用）；流式期间不算，生成结束/历史卡片挂载后自动算并把分栏高亮（`fillGroupsFromDiff` 按 chunk-group 切片）常驻渲染进统一栏的原文/结果两列（列优先 DOM、subgrid 按组对齐）、按轮次缓存不重算；「对比差异」按钮只切换单栏混合对比，增删统计紧跟在按钮行「删除」右边（文案不带"（绿色）/（红色）"字样）。
 * 主题色全部在 `style.css` 的 `:root` 变量里。改主题时同步这些硬编码处：`.new-btn:hover`、`.pane` 边框、`.primary-btn` 渐变与阴影、`.provider-pane` 背景、`.add-provider` 边框、`.field:focus` 阴影、滚动条 thumb、`app.js` 导出 HTML 模板色、`app.py` 的 `background_color`。改完用 `grep` 确认无旧色残留。
-* 卡片默认收起：高度随内容自适应、最高占满主界面（`.card-flow`，`container-type: size` + `.turn-card.collapsed` 的 `max-height: 100cqh`）可视高度，栏体在卡内滚动（内部链 `flex:1 + min-height:0`，改动时注意别让栏体被内容撑破）；「展开」后不限高、由卡片流整体滚动；自动滚动到卡片（目录跳转、进/出对比）用 `scrollCardMetaToTop` 以模型信息栏（`.turn-meta`）对齐主界面顶部，不要直接对卡片 `scrollIntoView(block:"start")`；最后一卡靠在 `.card-flow` 流尾临时放空白 spacer（`metaAlignSpacer`/`metaAlignPadApplied`，手动滚动/切会话时收起；不要改 flow 的 padding-bottom，会缩小内容盒使 100cqh 缩短）才可达，切会话恢复滚动位置时同样补足；流式收起时输出栏自动滚到底；块边界分隔线只做视觉（`.chunk-sep`，复制/Diff/日志都不含）。
+* 卡片默认收起：高度随内容自适应、最高占满主界面（`.card-flow`，`container-type: size` + `.turn-card.collapsed` 的 `max-height: 100cqh`）可视高度，原文/结果合并为一个 `.pane-scroll` 统一滚动区在卡内滚动（内部链 `flex:1 + min-height:0`，改动时注意别让内容撑破；合并表头 `.merged-head` 在滚动区内 sticky），两列按 chunk-group（现有分隔线边界切分、透传块并入其后组）以 subgrid 对齐行高，不支持时降级为两列自然堆叠、窄屏回退上下堆叠；「展开」后不限高、由卡片流整体滚动；自动滚动到卡片（目录跳转、进/出对比）用 `scrollCardMetaToTop` 以模型信息栏（`.turn-meta`）对齐主界面顶部，不要直接对卡片 `scrollIntoView(block:"start")`；最后一卡靠在 `.card-flow` 流尾临时放空白 spacer（`metaAlignSpacer`/`metaAlignPadApplied`，手动滚动/切会话时收起；不要改 flow 的 padding-bottom，会缩小内容盒使 100cqh 缩短）才可达，切会话恢复滚动位置时同样补足；流式收起时统一滚动区用 `ensureCursorVisible` 跟随输出光标（不要无条件滚到底，否则右栏新输出会被左栏长文本推到可视区上方）；组间虚线边框只做视觉（`.chunk-group` 的 `border-top`，复制/Diff/日志都不含，分隔元素已不存在）。
 * 标题规则：会话标题有效（非空且不等于「新会话」）才显示 `<标题> - seekie-rewrite`，设置页显示 `模型设置 - seekie-rewrite`。
 
 ## 工作方式（用户偏好）

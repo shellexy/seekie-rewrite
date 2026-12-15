@@ -281,9 +281,9 @@ select, input, textarea { font-family: inherit; }
 .turn-meta { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
 .turn-meta .gen-status { color: var(--accent-text); font-weight: 600; }
 
-.turn-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.turn-content[hidden] { display: none; } /* 单栏对比时隐藏两栏（author 的 display:grid 会盖过 UA 的 [hidden] 规则） */
-@media (max-width: 900px) { .turn-content { grid-template-columns: minmax(0, 1fr); } }
+.turn-content { display: flex; flex-direction: column; }
+.turn-content[hidden] { display: none; } /* 单栏对比时隐藏统一栏（author 的 display 会盖过 UA 的 [hidden] 规则） */
+.turn-content > .unified-pane { flex: 1; min-height: 0; }
 
 .pane {
   background: var(--pane);
@@ -298,8 +298,47 @@ select, input, textarea { font-family: inherit; }
 .pane-title { font-weight: 700; font-size: 13px; }
 .pane-count { margin-right: auto; color: var(--muted); font-size: 13px; font-weight: 400; white-space: nowrap; } /* 与标题同字号，高度齐平 */
 
-/* 块边界分隔线（仅视觉，不影响文本内容；无标号，上下各 6px 边距，尽量不占高度） */
-.chunk-sep { margin: 6px 0; border-top: 1px dashed var(--border); user-select: none; pointer-events: none; }
+/* 统一栏（原文/重写结果同栏）：表头在滚动区内 sticky，两列 chunk-group 以 subgrid 按组对齐行高；
+   组间用 border-top 虚线分隔（取代原栏内分隔元素，仅视觉，不影响文本内容）。 */
+.unified-pane { display: flex; flex-direction: column; }
+.pane-scroll {
+  flex: 1;
+  min-height: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13.5px;
+  line-height: 1.75;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.merged-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--pane);
+  padding-bottom: 6px;
+}
+.merged-head-cell { display: flex; align-items: center; min-width: 0; }
+.diff-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 6px;
+}
+.diff-grid .col { display: flex; flex-direction: column; row-gap: 6px; min-width: 0; }
+@supports (grid-template-rows: subgrid) {
+  .diff-grid .col { display: grid; grid-template-rows: subgrid; grid-row: 1 / -1; }
+}
+.chunk-group { min-width: 0; }
+.col .chunk-group + .chunk-group { border-top: 1px dashed var(--border); padding-top: 6px; }
+@media (max-width: 900px) {
+  .diff-grid { grid-template-columns: minmax(0, 1fr); }
+  .diff-grid .col { display: flex; }
+  .merged-head { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
+}
 .expand-btn {
   border: none;
   background: transparent;
@@ -310,15 +349,15 @@ select, input, textarea { font-family: inherit; }
 }
 .expand-btn:hover { background: var(--accent-soft); color: var(--accent-text); }
 
-/* 默认收起：卡片高度随内容自适应，最高占满主界面（.card-flow）可视高度，栏体在卡内滚动；
-   点击「展开」后不设上限、高度随内容生长，由卡片流整体滚动。收起且流式输出时结果栏自动贴底（见 app.js）。 */
-.pane-body, .diff-body {
+/* 默认收起：卡片高度随内容自适应，最高占满主界面（.card-flow）可视高度，统一滚动区在卡内滚动；
+   点击「展开」后不设上限、高度随内容生长，由卡片流整体滚动。收起且流式输出时自动贴底（见 app.js）。 */
+.diff-body {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 13.5px;
   line-height: 1.75;
   min-height: 20px;
-  flex: 1; /* 栏体填满整栏（与邻栏等高），文字下方空白区也归栏体 */
+  flex: 1; /* 单栏对比栏体填满整栏，文字下方空白区也归栏体 */
   user-select: text;
   -webkit-user-select: text;
 }
@@ -333,14 +372,10 @@ select, input, textarea { font-family: inherit; }
 }
 .turn-card.collapsed .turn-content,
 .turn-card.collapsed .diff-wrap { flex: 1; min-height: 0; }
-.turn-card.collapsed .turn-content { grid-template-rows: minmax(0, 1fr); }
-@media (max-width: 900px) {
-  .turn-card.collapsed .turn-content { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
-}
 .turn-card.collapsed .pane { min-height: 0; }
 .turn-card.collapsed .diff-columns { flex: 1; min-height: 0; }
 .turn-card.collapsed .diff-columns.single { grid-template-rows: minmax(0, 1fr); }
-.turn-card.collapsed .pane-body,
+.turn-card.collapsed .pane-scroll,
 .turn-card.collapsed .diff-body {
   overflow-y: auto;
 }

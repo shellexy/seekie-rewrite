@@ -623,44 +623,106 @@ function fmtCount(n) {
   return `${Number(n || 0).toLocaleString()} 字`;
 }
 
-function chunkSeparator() {
-  const sep = el("div", "chunk-sep");
-  sep.setAttribute("aria-hidden", "true");
-  return sep;
+// 切块分组范围：按原分隔线的边界切分（每个重写块结束处、最后一个 span 除外），
+// 透传块并入其后的分组。左右两侧用同一组边界下标，故 group 数恒相等、逐一配对
+//（某侧某块输出为空时该组为空格、后续组仍对齐）；无 spans 时整段为一组。
+function chunkGroupRanges(spans, side, totalLen) {
+  if (!spans || !spans.length) return [[0, totalLen || 0]];
+  const bounds = [];
+  spans.forEach((span, i) => {
+    if (span.k === "rewrite" && i < spans.length - 1) {
+      bounds.push(side === "in" ? span.i1 : span.o1);
+    }
+  });
+  const ranges = [];
+  let start = 0;
+  for (const b of bounds) { ranges.push([start, b]); start = b; }
+  const total = side === "in" ? spans[spans.length - 1].i1 : spans[spans.length - 1].o1;
+  ranges.push([start, total]);
+  return ranges;
 }
 
-// 按 spans 把文本切成文本节点 + 分隔线（纯视觉，不改变文本内容本身）；
-// 分隔线只出现在重写块之后（最后一个块除外），无标号、仅略微拉开块间距离。
-function segmentBody(body, text, spans, side) {
-  body.textContent = "";
-  spans.forEach((span, i) => {
-    const start = side === "in" ? span.i0 : span.o0;
-    const end = side === "in" ? span.i1 : span.o1;
-    body.appendChild(document.createTextNode(String(text).slice(start, end)));
-    if (span.k === "rewrite" && i < spans.length - 1) body.appendChild(chunkSeparator());
+// 在指定列元素里建 chunk-group 并填入纯文本切片（text=null 时留空组）
+function buildChunkGroups(colEl, ranges, text) {
+  colEl.textContent = "";
+  return ranges.map(([a, b]) => {
+    const g = el("div", "chunk-group");
+    if (text != null) g.textContent = String(text).slice(a, b);
+    colEl.appendChild(g);
+    return g;
   });
 }
 
-function panePlainText(body) {
-  const clone = body.cloneNode(true);
-  clone.querySelectorAll(".chunk-sep").forEach((s) => s.remove());
-  return clone.textContent;
+// 可见 diff 片段（带该侧可见字符坐标，供按 group 范围切片渲染）
+function visibleSlices(segments, showDel, showIns) {
+  const out = [];
+  let pos = 0;
+  for (const [op, text] of segments) {
+    const vis = op === 0 || (op === -1 && showDel) || (op === 1 && showIns);
+    if (!vis || !text) continue;
+    out.push({ op, text, start: pos, end: pos + text.length });
+    pos += text.length;
+  }
+  return out;
 }
 
-function makePane(title, bodyText, spans = null, side = null) {
-  const pane = el("div", "pane");
-  const head = el("div", "pane-head");
-  head.appendChild(el("span", "pane-title", title));
-  const countEl = el("span", "pane-count", fmtCount(bodyText == null ? 0 : bodyText.length));
-  head.appendChild(countEl);
-  const expandBtn = el("button", "expand-btn", "展开"); // 默认收起（卡片带 collapsed 类）：卡片高度随内容自适应、最高占满主界面可视高度（见 .turn-card.collapsed）
+function fillChunkGroup(groupEl, slices, g0, g1) {
+  groupEl.textContent = "";
+  const frag = document.createDocumentFragment();
+  for (const s of slices) {
+    if (s.end <= g0 || s.start >= g1) continue;
+    const sub = s.text.slice(Math.max(g0, s.start) - s.start, Math.min(g1, s.end) - s.start);
+    if (!sub) continue;
+    if (s.op === -1) frag.appendChild(el("span", "diff-del", sub));
+    else if (s.op === 1) frag.appendChild(el("span", "diff-ins", sub));
+    else frag.appendChild(document.createTextNode(sub));
+  }
+  groupEl.appendChild(frag);
+}
+
+// 分栏高亮按 chunk-group 渲染进统一栏：每组文本拼起来仍逐字等于该侧全文
+function fillGroupsFromDiff(leftGroups, rightGroups, segments, leftRanges, rightRanges) {
+  const ls = visibleSlices(segments, true, false);
+  const rs = visibleSlices(segments, false, true);
+  leftRanges.forEach((r, i) => { if (leftGroups[i]) fillChunkGroup(leftGroups[i], ls, r[0], r[1]); });
+  rightRanges.forEach((r, i) => { if (rightGroups[i]) fillChunkGroup(rightGroups[i], rs, r[0], r[1]); });
+}
+
+// 统一双栏：合并表头（在滚动区内 sticky）+ 单滚动区 + 左右两列 chunk-group。
+// 支持 subgrid 时两列按组对齐行高（见 .diff-grid .col）；不支持时降级为两列自然堆叠。
+function makeUnifiedPane({ leftText = "", rightText = "", spans = null } = {}) {
+  const pane = el("div", "pane unified-pane");
+  const scrollEl = el("div", "pane-scroll");
+
+  const head = el("div", "merged-head");
+  const leftCell = el("div", "merged-head-cell");
+  const leftCountEl = el("span", "pane-count", fmtCount((leftText || "").length));
+  leftCell.append(el("span", "pane-title", "原文"), leftCountEl);
+  const rightCell = el("div", "merged-head-cell");
+  const rightCountEl = el("span", "pane-count", fmtCount((rightText || "").length));
+  const expandBtn = el("button", "expand-btn", "展开"); // 整卡只有一个展开按钮（切换 .collapsed）
   expandBtn.type = "button";
-  head.appendChild(expandBtn);
-  const body = el("div", "pane-body");
-  if (spans && side) segmentBody(body, bodyText || "", spans, side);
-  else if (bodyText != null) body.textContent = bodyText;
-  pane.append(head, body);
-  return { pane, body, expandBtn, countEl };
+  rightCell.append(el("span", "pane-title", "重写结果"), rightCountEl, expandBtn);
+  head.append(leftCell, rightCell);
+
+  const grid = el("div", "diff-grid");
+  const colLeft = el("div", "col col-left");
+  const colRight = el("div", "col col-right");
+  grid.append(colLeft, colRight);
+  scrollEl.append(head, grid);
+  pane.appendChild(scrollEl);
+
+  const leftRanges = chunkGroupRanges(spans, "in", (leftText || "").length);
+  const rightRanges = chunkGroupRanges(spans, "out", (rightText || "").length);
+  const leftGroups = buildChunkGroups(colLeft, leftRanges, leftText || "");
+  const rightGroups = buildChunkGroups(colRight, rightRanges, rightText || "");
+  grid.style.gridTemplateRows = `repeat(${Math.max(leftRanges.length, rightRanges.length)}, auto)`;
+
+  return {
+    pane, scrollEl, head, grid, colLeft, colRight,
+    leftGroups, rightGroups, leftRanges, rightRanges,
+    leftCountEl, rightCountEl, expandBtn,
+  };
 }
 
 function wireExpand(card, btn) {
@@ -758,14 +820,12 @@ function renderTurnCard(turn) {
     ` · ${fmtDateTime(turn.created_at)}` + fmtElapsed(turn.elapsed_ms);
   card.appendChild(el("div", "turn-meta", metaText));
 
-  const left = makePane("原文", turn.raw_input, turn.block_spans, "in");
-  const right = makePane("重写结果", turn.output, turn.block_spans, "out");
-  wireExpand(card, left.expandBtn);
-  wireExpand(card, right.expandBtn);
-  attachPaneContextMenu(left.pane, left.body, () => turn.raw_input, "复制原文");
-  attachPaneContextMenu(right.pane, right.body, () => turn.output, "复制结果");
+  const uni = makeUnifiedPane({ leftText: turn.raw_input, rightText: turn.output, spans: turn.block_spans });
+  wireExpand(card, uni.expandBtn);
+  attachPaneContextMenu(uni.colLeft, uni.colLeft, () => turn.raw_input, "复制原文");
+  attachPaneContextMenu(uni.colRight, uni.colRight, () => turn.output, "复制结果");
   const content = el("div", "turn-content", null);
-  content.append(left.pane, right.pane);
+  content.append(uni.pane);
 
   // Diff：左右分栏高亮常驻在「原文 / 重写结果」两栏内（生成结束后自动计算），
   // 「对比差异」按钮只在分栏与单栏混合之间切换。单栏容器默认隐藏。
@@ -790,11 +850,10 @@ function renderTurnCard(turn) {
     );
   }
 
-  // 分栏高亮渲染进已有两栏栏体，并保留切块分隔线
+  // 分栏高亮按 chunk-group 渲染进统一栏的两列（组间不另插入分隔元素，边框即分隔）
   function renderSplitDiff() {
     if (!diffData) return;
-    fillDiffBody(left.body, diffData.segments, true, false, turn.block_spans, "in");
-    fillDiffBody(right.body, diffData.segments, false, true, turn.block_spans, "out");
+    fillGroupsFromDiff(uni.leftGroups, uni.rightGroups, diffData.segments, uni.leftRanges, uni.rightRanges);
   }
 
   function renderInlineDiff() {
@@ -870,56 +929,6 @@ function renderTurnCard(turn) {
   );
   card.appendChild(actions);
   return card;
-}
-
-// 把 diff segments 渲染进已有栏体，并保留切块分隔线：按该栏的可见字符坐标，
-// 在重写块边界处把片段切开插入分隔线（分隔线仅视觉；左栏可见文本拼起来即原文、右栏即输出，
-// 所以块边界坐标可直接对应渲染位置）。spans 为 null 时不插分隔线（单栏模式）。
-function fillDiffBody(body, segments, showDel, showIns, spans, side) {
-  body.textContent = "";
-  const isVisible = (op) => op === 0 || (op === -1 && showDel) || (op === 1 && showIns);
-  const total = segments.reduce((n, [op, t]) => (isVisible(op) ? n + t.length : n), 0);
-  let bounds = [];
-  if (spans) {
-    spans.forEach((span, i) => {
-      if (span.k === "rewrite" && i < spans.length - 1) {
-        const end = side === "in" ? span.i1 : span.o1;
-        if (end > 0 && end < total && !bounds.includes(end)) bounds.push(end);
-      }
-    });
-    bounds.sort((a, b) => a - b);
-  }
-  const frag = document.createDocumentFragment();
-  const emit = (op, text) => {
-    if (!text) return;
-    if (op === -1) frag.appendChild(el("span", "diff-del", text));
-    else if (op === 1) frag.appendChild(el("span", "diff-ins", text));
-    else frag.appendChild(document.createTextNode(text));
-  };
-  let pos = 0;
-  let bi = 0;
-  for (const [op, text] of segments) {
-    if (!isVisible(op)) continue;
-    let rest = text;
-    while (rest.length) {
-      const b = bi < bounds.length ? bounds[bi] : Infinity;
-      const room = b - pos;
-      if (room <= 0) { frag.appendChild(chunkSeparator()); bi += 1; continue; }
-      if (rest.length <= room) {
-        emit(op, rest);
-        pos += rest.length;
-        rest = "";
-        if (pos === b) { frag.appendChild(chunkSeparator()); bi += 1; }
-      } else {
-        emit(op, rest.slice(0, room));
-        rest = rest.slice(room);
-        pos += room;
-        frag.appendChild(chunkSeparator());
-        bi += 1;
-      }
-    }
-  }
-  body.appendChild(frag);
 }
 
 function makeDiffPane(title, segments, showDel, showIns, getAllText = null, copyAllLabel = null) {
@@ -1089,27 +1098,29 @@ async function startRewrite(opts = {}) {
     tempCard.outNode.appendData(text);
     totalOutLen += text.length;
     tempCard.outCount.textContent = fmtCount(totalOutLen);
-    // 收起状态下结果栏限高滚动：流式期间自动贴底，正在输出的内容始终可见
-    if (tempCard.card.classList.contains("collapsed")) {
-      const body = tempCard.outBody;
-      body.scrollTop = body.scrollHeight;
+    // 收起状态下统一滚动区限高滚动：流式期间跟随输出光标（而非滚到最底部——
+    // 左栏长文本在底部时右栏当前输出可能在可视区上方看不见），保证新输出可见
+    if (tempCard.card.classList.contains("collapsed") && tempCard.ensureCursorVisible) {
+      tempCard.ensureCursorVisible();
     }
   }
-  function insertChunkSeparator() {
-    tempCard.outBody.appendChild(chunkSeparator());
-    const node = document.createTextNode("");
-    tempCard.outBody.appendChild(node);
-    tempCard.outNode = node;
+  // 重写块结束（非末块）时进入下一个 chunk-group 输出
+  function advanceChunkGroup() {
+    if (tempCard.advanceGroup) tempCard.advanceGroup();
+    if (tempCard.card.classList.contains("collapsed") && tempCard.ensureCursorVisible) {
+      tempCard.ensureCursorVisible();
+    }
   }
   const flushTimer = setInterval(() => {
     if (pending) {
-      appendOut(pending);
-      pending = "";
+      const text = pending;
+      pending = ""; // 先清再追加：追加中抛错也不会反复追加同一段
+      appendOut(text);
       maybeScrollBottom();
     }
   }, 100);
   function flushNow() {
-    if (pending) { appendOut(pending); pending = ""; }
+    if (pending) { const text = pending; pending = ""; appendOut(text); }
   }
   function maybeScrollBottom() {
     const flow = els.cardFlow;
@@ -1169,7 +1180,7 @@ async function startRewrite(opts = {}) {
               off += b.chars || 0;
               return span;
             });
-            segmentBody(tempCard.leftBody, text, inSpans, "in");
+            if (tempCard.applyMetaSpans) tempCard.applyMetaSpans(inSpans);
           }
         } else if (event === "block_start") {
           if (data.kind === "rewrite") {
@@ -1183,7 +1194,7 @@ async function startRewrite(opts = {}) {
           flushNow();
           const blk = streamBlocks[data.index];
           if (blk && blk.kind === "rewrite" && data.index < streamBlocks.length - 1) {
-            insertChunkSeparator();
+            advanceChunkGroup();
           }
         } else if (event === "done") {
           doneData = data;
@@ -1233,22 +1244,77 @@ function renderStreamingCard(rawText, model, temp, topP, presetName, onStop = nu
   const status = el("span", "gen-status", " · 生成中…");
   meta.appendChild(status);
 
-  const left = makePane("原文", rawText);
-  const right = makePane("重写结果", null);
-  right.body.classList.add("stream-cursor");
-  const outNode = document.createTextNode("");
-  right.body.appendChild(outNode);
-  wireExpand(card, left.expandBtn);
-  wireExpand(card, right.expandBtn);
-  attachPaneContextMenu(left.pane, left.body, () => rawText, "复制原文");
-  attachPaneContextMenu(right.pane, right.body, () => panePlainText(right.body), "复制结果");
+  const uni = makeUnifiedPane({ leftText: rawText, rightText: "", spans: null });
+  wireExpand(card, uni.expandBtn);
+  attachPaneContextMenu(uni.colLeft, uni.colLeft, () => rawText, "复制原文");
+  attachPaneContextMenu(uni.colRight, uni.colRight, () => uni.colRight.textContent, "复制结果");
   const content = el("div", "turn-content");
-  content.append(left.pane, right.pane);
+  content.append(uni.pane);
   const actions = el("div", "turn-actions");
   const stopBtn = actionButton("■ 停止生成", () => { if (onStop) onStop(); }, true);
   actions.appendChild(stopBtn);
   card.append(meta, content, actions);
-  return { card, outNode, outBody: right.body, outCount: right.countEl, leftBody: left.body, status, stopBtn };
+
+  // 流式输出按 chunk-group 追加：初始只有一组，收到 meta 后按块边界预建全部组
+  let curGroupIdx = 0;
+  const api = {
+    card, status, stopBtn,
+    scrollEl: uni.scrollEl,
+    outCount: uni.rightCountEl,
+    outNode: null,
+    applyMetaSpans(inSpans) {
+      const carried = api.outNode ? api.outNode.textContent : "";
+      const lRanges = chunkGroupRanges(inSpans, "in", rawText.length);
+      uni.leftRanges = lRanges;
+      uni.leftGroups = buildChunkGroups(uni.colLeft, lRanges, rawText);
+      uni.rightGroups = buildChunkGroups(uni.colRight, lRanges.map(() => [0, 0]), null);
+      uni.grid.style.gridTemplateRows = `repeat(${lRanges.length}, auto)`;
+      curGroupIdx = 0;
+      const node = document.createTextNode(carried);
+      uni.rightGroups[0].appendChild(node);
+      uni.rightGroups[0].classList.add("stream-cursor");
+      api.outNode = node;
+    },
+    // 统一滚动区内保证输出光标（当前文本节点末尾）可见：超出下沿时下滚贴齐，
+    // 回到吸顶表头之下时上滚；只动本卡滚动区，不带动外层 cardFlow
+    ensureCursorVisible() {
+      if (!api.outNode) return;
+      try {
+        const scroller = uni.scrollEl;
+        const range = document.createRange();
+        range.selectNodeContents(api.outNode);
+        range.collapse(false);
+        const r = range.getBoundingClientRect();
+        const sr = scroller.getBoundingClientRect();
+        const headH = (uni.head && uni.head.offsetHeight) || 0;
+        if (r.bottom > sr.bottom - 8) scroller.scrollTop += r.bottom - (sr.bottom - 8);
+        else if (r.top < sr.top + headH) scroller.scrollTop -= (sr.top + headH - r.top);
+      } catch { /* 跟随失败只影响观感，不得中断流式（否则定时器会反复追加同一段） */ }
+    },
+    advanceGroup() {
+      // meta 未到或组数不足时补建一组（左右同步加行，保持配对）
+      if (curGroupIdx >= uni.rightGroups.length - 1) {
+        const gr = el("div", "chunk-group");
+        const gl = el("div", "chunk-group");
+        uni.colRight.appendChild(gr);
+        uni.colLeft.appendChild(gl);
+        uni.rightGroups.push(gr);
+        uni.leftGroups.push(gl);
+        uni.grid.style.gridTemplateRows = `repeat(${uni.rightGroups.length}, auto)`;
+      }
+      uni.rightGroups[curGroupIdx].classList.remove("stream-cursor");
+      curGroupIdx += 1;
+      const node = document.createTextNode("");
+      uni.rightGroups[curGroupIdx].appendChild(node);
+      uni.rightGroups[curGroupIdx].classList.add("stream-cursor");
+      api.outNode = node;
+    },
+  };
+  const initNode = document.createTextNode("");
+  uni.rightGroups[0].appendChild(initNode);
+  uni.rightGroups[0].classList.add("stream-cursor");
+  api.outNode = initNode;
+  return api;
 }
 
 function parseSseBlock(block) {
@@ -1300,7 +1366,7 @@ function tocEntries() {
   }
   for (const job of activeJobs.values()) {
     if (job.sessionId !== currentSessionId || !job.card) continue;
-    const firstBody = job.card.querySelector(".pane-body");
+    const firstBody = job.card.querySelector(".col-left");
     entries.push({ text: firstBody ? firstBody.textContent : "", streaming: true, target: job.card });
   }
   return entries;
