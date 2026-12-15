@@ -626,18 +626,35 @@ function fmtCount(n) {
 // 切块分组范围：按原分隔线的边界切分（每个重写块结束处、最后一个 span 除外），
 // 透传块并入其后的分组。左右两侧用同一组边界下标，故 group 数恒相等、逐一配对
 //（某侧某块输出为空时该组为空格、后续组仍对齐）；无 spans 时整段为一组。
-function chunkGroupRanges(spans, side, totalLen) {
+// 服务端 spans 的偏移是 Unicode 码点计数（Python len），JS 字符串下标是 UTF-16 单元：
+// 文本中每个星平面字符（emoji 等）在 JS 里占 2 个下标，直接当码点用会让分组边界
+// 每遇到一个就提前 1 格（如把「雨季」从中间切开）。按该侧全文建码点→JS下标映射再换算。
+function codePointToUtf16Map(text) {
+  const map = [0];
+  let u16 = 0;
+  let cp = 0;
+  for (const ch of String(text || "")) {
+    u16 += ch.length;
+    cp += 1;
+    map[cp] = u16;
+  }
+  return map;
+}
+
+function chunkGroupRanges(spans, side, totalLen, text) {
   if (!spans || !spans.length) return [[0, totalLen || 0]];
+  const cpMap = text != null ? codePointToUtf16Map(text) : null;
+  const conv = (cp) => (cpMap && cp >= 0 && cp < cpMap.length ? cpMap[cp] : cp);
   const bounds = [];
   spans.forEach((span, i) => {
     if (span.k === "rewrite" && i < spans.length - 1) {
-      bounds.push(side === "in" ? span.i1 : span.o1);
+      bounds.push(conv(side === "in" ? span.i1 : span.o1));
     }
   });
   const ranges = [];
   let start = 0;
   for (const b of bounds) { ranges.push([start, b]); start = b; }
-  const total = side === "in" ? spans[spans.length - 1].i1 : spans[spans.length - 1].o1;
+  const total = conv(side === "in" ? spans[spans.length - 1].i1 : spans[spans.length - 1].o1);
   ranges.push([start, total]);
   return ranges;
 }
@@ -712,8 +729,8 @@ function makeUnifiedPane({ leftText = "", rightText = "", spans = null } = {}) {
   scrollEl.append(head, grid);
   pane.appendChild(scrollEl);
 
-  const leftRanges = chunkGroupRanges(spans, "in", (leftText || "").length);
-  const rightRanges = chunkGroupRanges(spans, "out", (rightText || "").length);
+  const leftRanges = chunkGroupRanges(spans, "in", (leftText || "").length, leftText || "");
+  const rightRanges = chunkGroupRanges(spans, "out", (rightText || "").length, rightText || "");
   const leftGroups = buildChunkGroups(colLeft, leftRanges, leftText || "");
   const rightGroups = buildChunkGroups(colRight, rightRanges, rightText || "");
   grid.style.gridTemplateRows = `repeat(${Math.max(leftRanges.length, rightRanges.length)}, auto)`;
@@ -1264,7 +1281,7 @@ function renderStreamingCard(rawText, model, temp, topP, presetName, onStop = nu
     outNode: null,
     applyMetaSpans(inSpans) {
       const carried = api.outNode ? api.outNode.textContent : "";
-      const lRanges = chunkGroupRanges(inSpans, "in", rawText.length);
+      const lRanges = chunkGroupRanges(inSpans, "in", rawText.length, rawText);
       uni.leftRanges = lRanges;
       uni.leftGroups = buildChunkGroups(uni.colLeft, lRanges, rawText);
       uni.rightGroups = buildChunkGroups(uni.colRight, lRanges.map(() => [0, 0]), null);

@@ -71,6 +71,8 @@ class PackagingTest(unittest.TestCase):
         self.assertNotIn("max-height: 320px", css)
         # 分栏高亮常驻两栏：按 chunk-group 切片渲染；生成结束自动算（按轮次缓存）
         self.assertIn("function fillGroupsFromDiff", js)
+        # spans 是码点偏移、JS 下标是 UTF-16：分组范围须换算（emoji 会让边界提前）
+        self.assertIn("codePointToUtf16Map", js)
         self.assertIn("function makeUnifiedPane", js)
         self.assertIn("subgrid", css)
         self.assertIn(".chunk-group", css)
