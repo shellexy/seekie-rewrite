@@ -642,7 +642,7 @@ function makePane(title, bodyText, spans = null, side = null) {
   head.appendChild(el("span", "pane-title", title));
   const countEl = el("span", "pane-count", fmtCount(bodyText == null ? 0 : bodyText.length));
   head.appendChild(countEl);
-  const expandBtn = el("button", "expand-btn", "展开"); // 默认收起（卡片带 collapsed 类）：栏体限高 320px
+  const expandBtn = el("button", "expand-btn", "展开"); // 默认收起（卡片带 collapsed 类）：卡片高度随内容自适应、最高占满主界面可视高度（见 .turn-card.collapsed）
   expandBtn.type = "button";
   head.appendChild(expandBtn);
   const body = el("div", "pane-body");
@@ -662,6 +662,14 @@ function wireExpand(card, btn) {
 function syncExpandLabels(card) {
   const collapsed = card.classList.contains("collapsed");
   card.querySelectorAll(".expand-btn").forEach((b) => { b.textContent = collapsed ? "展开" : "收起"; });
+}
+
+// 自动滚动到卡片时，以卡片上的模型信息栏（.turn-meta）对齐主界面（#cardFlow）顶部，
+// 而不是卡片边框顶部（卡片上内边距会让信息栏离顶部有一截）
+function scrollCardMetaToTop(card) {
+  if (!card) return;
+  const meta = card.querySelector(".turn-meta");
+  (meta || card).scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function updateEmptyState() {
@@ -775,8 +783,8 @@ function renderTurnCard(turn) {
       diffWrap.hidden = true;
       content.hidden = false;
       diffBtn.textContent = "对比差异";
-      // 退出单栏后把原卡片滚回可视区域顶部
-      card.scrollIntoView({ behavior: "smooth", block: "start" });
+      // 退出单栏后以模型信息栏对齐主界面顶部，露回原卡片
+      scrollCardMetaToTop(card);
       return;
     }
     try {
@@ -790,8 +798,8 @@ function renderTurnCard(turn) {
     content.hidden = true;
     diffBtn.textContent = "退出对比";
     renderInlineDiff();
-    // 「对比差异」按钮在卡片底部，把单栏对比区滚到可视区域顶部
-    diffWrap.scrollIntoView({ behavior: "smooth", block: "start" });
+    // 「对比差异」按钮在卡片底部，滚动使卡片的模型信息栏对齐主界面顶部
+    scrollCardMetaToTop(card);
   }
 
   const actions = el("div", "turn-actions");
@@ -1276,7 +1284,7 @@ function renderToc() {
       closeToc();
       const target = entry.target;
       if (!target) return;
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      scrollCardMetaToTop(target);
       target.classList.remove("toc-flash");
       void target.offsetWidth; // 重启动画
       target.classList.add("toc-flash");

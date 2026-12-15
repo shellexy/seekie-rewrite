@@ -53,9 +53,17 @@ class PackagingTest(unittest.TestCase):
         # 按会话记住主滚动位置：切走前保存、切回时恢复
         self.assertIn("sessionScroll.set(currentSessionId, els.cardFlow.scrollTop)", js)
         self.assertIn("els.cardFlow.scrollTop = sessionScroll.get(id) || 0", js)
-        # 进入/退出对比时自动滚动把对比区/原卡片露出来
-        self.assertIn('diffWrap.scrollIntoView({ behavior: "smooth", block: "start" })', js)
-        self.assertIn('card.scrollIntoView({ behavior: "smooth", block: "start" })', js)
+        # 进入/退出对比、目录跳转时以模型信息栏对齐主界面顶部（而非卡片边框顶部）
+        self.assertIn("function scrollCardMetaToTop", js)
+        self.assertIn('card.querySelector(".turn-meta")', js)
+        self.assertNotIn('card.scrollIntoView({ behavior: "smooth", block: "start" })', js)
+        self.assertNotIn('diffWrap.scrollIntoView({ behavior: "smooth", block: "start" })', js)
+        self.assertNotIn('target.scrollIntoView({ behavior: "smooth", block: "start" })', js)
+        # 收起卡最大高度占满主界面可视高度（100cqh），不再固定 320px
+        css = (FRONTEND_DIR / "style.css").read_text(encoding="utf-8")
+        self.assertIn("100cqh", css)
+        self.assertIn(".turn-card.collapsed {", css)
+        self.assertNotIn("max-height: 320px", css)
         # 分栏高亮常驻两栏：fillDiffBody 按块边界切段保留分隔线；生成结束自动算（按轮次缓存）
         self.assertIn("function fillDiffBody", js)
         self.assertIn("computeDiffCached", js)

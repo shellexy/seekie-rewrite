@@ -255,7 +255,7 @@ select, input, textarea { font-family: inherit; }
 
 /* overflow-y: scroll + scrollbar-gutter: 滚动槽常驻，卡片宽度不随滚动条出现/消失变化；
    两侧不再加内边距，卡片边框与下方输入框（composer）左右对齐（composer 右内缩一个滚动槽宽） */
-.card-flow { flex: 1; overflow-y: scroll; scrollbar-gutter: stable; min-height: 0; padding: 2px 0 8px; display: flex; flex-direction: column; gap: 14px; border-radius: 0 0 16px 16px; } /* 滚动区域圆角：滚动条端部与卡片阴影在下方圆角裁剪 */
+.card-flow { flex: 1; overflow-y: scroll; scrollbar-gutter: stable; min-height: 0; padding: 2px 0 8px; display: flex; flex-direction: column; gap: 14px; border-radius: 0 0 16px 16px; container-type: size; } /* 滚动区域圆角：滚动条端部与卡片阴影在下方圆角裁剪；container-type 供收起卡按 100cqh 占满可视高度 */
 .cards-stack { display: flex; flex-direction: column; gap: 14px; }
 .cards-stack:empty { display: none; }
 .empty-state[hidden] { display: none !important; }
@@ -310,8 +310,8 @@ select, input, textarea { font-family: inherit; }
 }
 .expand-btn:hover { background: var(--accent-soft); color: var(--accent-text); }
 
-/* 默认收起：栏体限高 320px 并在栏内滚动；点击「展开」后高度随内容自适应
-   （不设上限，由卡片流整体滚动）。收起且流式输出时结果栏自动贴底（见 app.js）。 */
+/* 默认收起：卡片高度随内容自适应，最高占满主界面（.card-flow）可视高度，栏体在卡内滚动；
+   点击「展开」后不设上限、高度随内容生长，由卡片流整体滚动。收起且流式输出时结果栏自动贴底（见 app.js）。 */
 .pane-body, .diff-body {
   white-space: pre-wrap;
   word-break: break-word;
@@ -322,9 +322,26 @@ select, input, textarea { font-family: inherit; }
   user-select: text;
   -webkit-user-select: text;
 }
+/* 收起卡：整体限高为 .card-flow 的可视高度（100cqh），内部链（内容区→栏→栏体）以
+   flex:1 + min-height:0 收缩，栏体滚动；内容短时卡片高度仍由内容决定，不会撑满。
+   不支持容器单位时回退到按视口估算（100vh 减去输入区等固定开销）。 */
+.turn-card.collapsed {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 168px);
+  max-height: calc(100cqh);
+}
+.turn-card.collapsed .turn-content,
+.turn-card.collapsed .diff-wrap { flex: 1; min-height: 0; }
+.turn-card.collapsed .turn-content { grid-template-rows: minmax(0, 1fr); }
+@media (max-width: 900px) {
+  .turn-card.collapsed .turn-content { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+}
+.turn-card.collapsed .pane { min-height: 0; }
+.turn-card.collapsed .diff-columns { flex: 1; min-height: 0; }
+.turn-card.collapsed .diff-columns.single { grid-template-rows: minmax(0, 1fr); }
 .turn-card.collapsed .pane-body,
 .turn-card.collapsed .diff-body {
-  max-height: 320px;
   overflow-y: auto;
 }
 
