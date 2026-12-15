@@ -49,7 +49,7 @@ let config = null;
 let sessions = [];
 let currentSessionId = null;
 let currentTurns = [];
-// 各会话在切换时的主界面滚动位置（仅页面存活期；切走前保存、切回时恢复，从没看过则在顶部）
+// 各会话在切换时的主界面滚动位置（仅页面存活期；切走前保存、切回时恢复，从没看过则落到最后一卡）
 const sessionScroll = new Map();
 // 并发重写任务：key -> {sessionId, abortCtrl, jobId, stopRequested, card, statusEl, stopBtn, progress}
 const activeJobs = new Map();
@@ -592,16 +592,19 @@ async function selectSession(id) {
   syncHeader();
   await loadTurns();
   renderStreamingCards();
-  // 恢复该会话上次离开时的滚动位置（从未访问过的会话默认在顶部）；
-  // 若该位置是靠临时底部内边距才可达的 meta 贴顶位，补足后再恢复
+  // 恢复该会话上次离开时的滚动位置；从未访问过（或启动时首个会话）则直接落到最后一卡。
+  // 若保存的位置是靠流尾临时空白才可达的 meta 贴顶位，补足后再恢复
   if (currentSessionId === id) {
     const flow = els.cardFlow;
-    const target = sessionScroll.get(id) || 0;
+    const hasSaved = sessionScroll.has(id);
+    const target = hasSaved ? sessionScroll.get(id) || 0 : flow.scrollHeight;
     flow.scrollTop = target;
-    const maxScroll = flow.scrollHeight - flow.clientHeight;
-    if (target > maxScroll + 1) {
-      applyMetaAlignPad(target - maxScroll);
-      flow.scrollTop = target;
+    if (hasSaved) {
+      const maxScroll = flow.scrollHeight - flow.clientHeight;
+      if (target > maxScroll + 1) {
+        applyMetaAlignPad(target - maxScroll);
+        flow.scrollTop = target;
+      }
     }
   }
 }
@@ -792,6 +795,16 @@ function scrollCardMetaToTop(card) {
   meta.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+// 卡片模型信息栏是否已在主界面（#cardFlow）可视区内（供进/出单栏对比决定要不要自动滚动：
+// 新布局下单栏对比在原卡片位置内替换显示，已可见时无需跳动，不可见时才滚过去）
+function isCardMetaVisible(card) {
+  if (!card) return false;
+  const meta = card.querySelector(".turn-meta") || card;
+  const flowRect = els.cardFlow.getBoundingClientRect();
+  const metaRect = meta.getBoundingClientRect();
+  return metaRect.top >= flowRect.top && metaRect.top < flowRect.bottom;
+}
+
 function updateEmptyState() {
   const hasAny = els.completedCards.children.length > 0 || els.streamingCards.children.length > 0;
   els.emptyState.hidden = hasAny;
@@ -900,8 +913,8 @@ function renderTurnCard(turn) {
       diffWrap.hidden = true;
       content.hidden = false;
       diffBtn.textContent = "对比差异";
-      // 退出单栏后以模型信息栏对齐主界面顶部，露回原卡片
-      scrollCardMetaToTop(card);
+      // 退出单栏回到原卡片位置：信息栏不可见时才滚到顶部（展开态），已可见则原地不动
+      if (!isCardMetaVisible(card)) scrollCardMetaToTop(card);
       return;
     }
     try {
@@ -915,8 +928,8 @@ function renderTurnCard(turn) {
     content.hidden = true;
     diffBtn.textContent = "退出对比";
     renderInlineDiff();
-    // 「对比差异」按钮在卡片底部，滚动使卡片的模型信息栏对齐主界面顶部
-    scrollCardMetaToTop(card);
+    // 单栏对比在原卡片位置内显示：信息栏不可见时才滚到顶部，已可见则不跳动
+    if (!isCardMetaVisible(card)) scrollCardMetaToTop(card);
   }
 
   const actions = el("div", "turn-actions");

@@ -54,6 +54,11 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("sessionScroll.set(currentSessionId, els.cardFlow.scrollTop)", js)
         self.assertIn("sessionScroll.get(id)", js)
         self.assertIn("flow.scrollTop = target", js)
+        # 从未访问过的会话（无保存位置）启动/切换时落到最后一卡
+        self.assertIn("sessionScroll.has(id)", js)
+        # 进/出单栏对比仅在模型信息栏不可见时才自动滚动
+        self.assertIn("function isCardMetaVisible", js)
+        self.assertIn("if (!isCardMetaVisible(card)) scrollCardMetaToTop(card)", js)
         # 进入/退出对比、目录跳转时以模型信息栏对齐主界面顶部（而非卡片边框顶部）
         self.assertIn("function scrollCardMetaToTop", js)
         self.assertIn('card.querySelector(".turn-meta")', js)
