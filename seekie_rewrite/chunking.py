@@ -323,32 +323,30 @@ def _hard_split_max(text: str, max_tenths: int) -> list[str]:
     return out
 
 
-def _segment_units(text: str) -> list[str]:
-    """按行拆分文本：每行是原子单位；只有单行超过 550 token 时才按句/子句拆，
-    再不行才按字符硬切。返回单位拼接等于原文，且每单位 <= 550 token。"""
-    units: list[str] = []
-    for line in _split_lines(text):
-        if _tenths(line) <= _MAX_TENTHS:
-            units.append(line)
+def _split_oversize_line(line: str) -> list[str]:
+    """拆分单行超过 550 token 的长行：先按句、再按子句、最后按字符硬切，
+    每片 <= 550 token，拼接等于原行。仅当整行已挪到自己块内仍超限时调用。"""
+    pieces: list[str] = []
+    for frag in _sentence_split(line):
+        if _tenths(frag) <= _MAX_TENTHS:
+            pieces.append(frag)
             continue
-        for frag in _sentence_split(line):
-            if _tenths(frag) <= _MAX_TENTHS:
-                units.append(frag)
-                continue
-            for clause in _clause_split(frag):
-                if _tenths(clause) <= _MAX_TENTHS:
-                    units.append(clause)
-                else:
-                    units.extend(_hard_split_max(clause, _MAX_TENTHS))
-    return units
+        for clause in _clause_split(frag):
+            if _tenths(clause) <= _MAX_TENTHS:
+                pieces.append(clause)
+            else:
+                pieces.extend(_hard_split_max(clause, _MAX_TENTHS))
+    return pieces
 
 
 def _chunk_text_segment(text: str) -> list[str]:
     """按行打包：块尽量接近 512 token 且在 200–550 允许范围内产出。
 
-    逐行（单位）累加：加入下一行后不超过 550 且更接近 512 时就加入，
-    否则先落盘当前块。区域尾块 < 100 token 时从前一块按行挪单位补到
-    ≥100（前一块挪后至少保留 100，避免产生新的小块）。
+    逐行（整行作为原子单位）累加：加入下一行后不超过 550 且更接近 512 时就加入，
+    否则先落盘当前块、把整行挪到下一个块。单行本身超过 550 时先整行挪新块，
+    在新块内仍超限才按句/子句/字符拆片（避免为凑满前一块把一行从中间切开、
+    让 LLM 收到跨块的残句）。区域尾块 <60 token 时从前一块按行挪单位补到
+    ≥60（前一块挪后至少保留 60，避免产生新的小块）。
     """
     packed: list[list[str]] = []
     cur: list[str] = []
@@ -361,12 +359,13 @@ def _chunk_text_segment(text: str) -> list[str]:
             cur = []
             cur_tenths = 0
 
-    for unit in _segment_units(text):
+    def add_unit(unit: str) -> None:
+        nonlocal cur, cur_tenths
         ut = _tenths(unit)
         if not cur:
             cur = [unit]
             cur_tenths = ut
-            continue
+            return
         total = cur_tenths + ut
         if total <= _MAX_TENTHS and abs(total - _TARGET_TENTHS) <= abs(
             cur_tenths - _TARGET_TENTHS
@@ -377,6 +376,18 @@ def _chunk_text_segment(text: str) -> list[str]:
             flush()
             cur = [unit]
             cur_tenths = ut
+
+    for line in _split_lines(text):
+        if _tenths(line) <= _MAX_TENTHS:
+            add_unit(line)
+        else:
+            # 超长行：先把整行挪到下一个切块，前块不在行中截取片段；
+            # 挪块后单行仍超 550 时才在本块内按句/子句拆，片与片之间可打包
+            flush()
+            for piece in _split_oversize_line(line):
+                add_unit(piece)
+            # 超长行最后一片留在当前块等待与下一行按正常规则打包（无标点硬切时
+            # 尾片与下一行同块，正是此前行为；片间打包只在本行区域内发生）
     flush()
 
     def _toks(units: list[str]) -> int:

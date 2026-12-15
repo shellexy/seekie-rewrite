@@ -83,6 +83,19 @@ class ParseBlocksTest(unittest.TestCase):
         for b in rewrites[:-1]:
             self.assertGreaterEqual(b.estimated_tokens, 500)
 
+    def test_oversize_line_moves_to_next_block_before_splitting(self):
+        # 超长行先整行挪到下一个切块：前一块只含前文整行、不含该行任何片段；
+        # 在新块内拆出的片只与本行各片打包（每块 <=550 且以完整句号结尾的片在自己块内）
+        first_line = "前文内容。" * 60 + "\n"
+        sentence = "这是一个完整的句子，用于测试超长行的块边界处理是否正确无误。"
+        long_line = sentence * 50 + "\n"
+        blocks = self.assert_invariants(first_line + long_line)
+        rewrites = [b for b in blocks if b.is_rewrite]
+        self.assertGreaterEqual(len(rewrites), 3)
+        self.assertEqual(rewrites[0].text, first_line)
+        rest = "".join(b.text for b in rewrites[1:])
+        self.assertEqual(rest, long_line)
+
     def test_blocks_fill_close_to_512(self):
         # 尽量切成接近 512 token 的块：长文本区域里除尾块外每块都应接近上限
         sentence = "这是一个用于测试切块边界的完整句子，内容长度适中。"
